@@ -40,6 +40,12 @@ export default function BrandLogo({
 }: BrandLogoProps) {
   const [dynamicLight, setDynamicLight] = useState<string>(lightSrc || '/logo-light.png')
   const [dynamicDark, setDynamicDark] = useState<string>(darkSrc || '/logo-dark.png')
+  const [customLogoFailed, setCustomLogoFailed] = useState(false)
+
+  // Resetear error si la URL del customLogo cambia
+  useEffect(() => {
+    setCustomLogoFailed(false)
+  }, [customLogo])
 
   useEffect(() => {
     // Si ya se pasaron URLs fijas explícitas, respetarlas
@@ -75,7 +81,9 @@ export default function BrandLogo({
     }
   }, [lightSrc, darkSrc])
 
-  if (customLogo) {
+  // Si existe un logo personalizado del negocio y no ha fallado la carga, mostrarlo
+  if (customLogo && customLogo.trim() !== '' && !customLogoFailed) {
+    const isRemote = customLogo.startsWith('http://') || customLogo.startsWith('https://')
     return (
       <div className={`relative overflow-hidden ${className}`}>
         <Image
@@ -84,7 +92,8 @@ export default function BrandLogo({
           width={width}
           height={height}
           priority={priority}
-          unoptimized={unoptimized || customLogo.startsWith('data:')}
+          unoptimized={unoptimized || customLogo.startsWith('data:') || isRemote}
+          onError={() => setCustomLogoFailed(true)}
           className={imageClassName}
         />
       </div>

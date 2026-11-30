@@ -227,39 +227,45 @@ export default function OwnerSidebar() {
   const sidebarContent = (
     <div className="h-full flex flex-col bg-white dark:bg-[#09090b] border-r border-zinc-100 dark:border-zinc-800/80 selection:bg-black selection:text-white" style={{ fontFamily: "'Inter', sans-serif" }}>
       {/* ── BRAND HEADER ── */}
-      <div className="px-6 py-4.5 border-b border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between shrink-0">
-        <Link href="/dashboard" className="flex items-center gap-3 group">
-          <div className="w-9 h-9 rounded-xl bg-white dark:bg-zinc-950 flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform overflow-hidden relative border border-zinc-200 dark:border-zinc-800 shrink-0">
+      <div className="px-5 py-4 border-b border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between shrink-0">
+        <Link href="/dashboard" className="flex items-center gap-3 group min-w-0 flex-1">
+          <div className="w-9 h-9 rounded-xl bg-white dark:bg-zinc-950 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform overflow-hidden relative border border-zinc-200 dark:border-zinc-800 shrink-0">
             <BrandLogo
+              customLogo={business?.logo}
+              alt={business?.name || 'Logo del negocio'}
               width={36}
               height={36}
               className="w-full h-full"
               priority
             />
           </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-black text-base tracking-tight text-zinc-950 dark:text-white" style={{ letterSpacing: '-0.02em' }}>
-                Barber<span style={{ color: 'var(--accent, #F59E0B)' }}>OS</span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className="font-black text-sm tracking-tight text-zinc-950 dark:text-white truncate block max-w-[155px]"
+                style={{ letterSpacing: '-0.02em' }}
+                title={business?.name || 'BarberOS'}
+              >
+                {business?.name ? (
+                  business.name
+                ) : (
+                  <>Barber<span style={{ color: 'var(--accent, #F59E0B)' }}>OS</span></>
+                )}
               </span>
             </div>
             <div className="flex items-center gap-1 mt-0.5">
               <span
-                className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md flex items-center gap-1.5 truncate max-w-[150px] transition-all duration-200 shadow-xs border"
+                className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md flex items-center gap-1.5 truncate max-w-[155px] transition-all duration-200 shadow-2xs border"
                 style={{
                   backgroundColor: 'var(--accent-op15, rgba(245,158,11,0.15))',
                   borderColor: 'var(--accent-op30, rgba(245,158,11,0.30))',
                   color: 'var(--accent, #F59E0B)',
                 }}
               >
-                {business?.logo ? (
-                  <div className="w-2.5 h-2.5 rounded-full overflow-hidden shrink-0 relative">
-                    <Image src={business.logo} alt="" fill sizes="10px" className="object-cover" />
-                  </div>
-                ) : (
-                  <Store className="w-2.5 h-2.5 shrink-0" style={{ color: 'var(--accent, #F59E0B)' }} />
-                )}
-                <span className="truncate">{business?.name || 'Mi Barbería'}</span>
+                <Store className="w-2.5 h-2.5 shrink-0" style={{ color: 'var(--accent, #F59E0B)' }} />
+                <span className="truncate">
+                  {business?.name ? 'Panel Propietario' : 'Mi Barbería'}
+                </span>
               </span>
             </div>
           </div>

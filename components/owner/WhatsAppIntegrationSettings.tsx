@@ -2244,33 +2244,33 @@ export default function WhatsAppIntegrationSettings() {
             switch (status) {
               case 'APPROVED':
                 return (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-black bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 shrink-0 whitespace-nowrap">
-                    <CheckCircle2 size={12} className="shrink-0" />
-                    APROBADA POR META
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 shrink-0 shadow-2xs">
+                    <CheckCircle2 size={12} className="shrink-0 text-emerald-500" />
+                    <span>APROBADA POR META</span>
                   </span>
                 )
               case 'PENDING':
                 return (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-black bg-amber-500/15 text-amber-500 border border-amber-500/30 shrink-0 whitespace-nowrap">
-                    <Clock size={12} className="shrink-0" />
-                    EN REVISIÓN
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 shrink-0 shadow-2xs">
+                    <Clock size={12} className="shrink-0 text-amber-500" />
+                    <span>EN REVISIÓN</span>
                   </span>
                 )
               case 'REJECTED':
                 return (
                   <span
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-black bg-rose-500/15 text-rose-500 border border-rose-500/30 shrink-0 whitespace-nowrap"
-                    title={reason && reason !== 'NONE' ? reason : 'Rechazada por políticas de Meta'}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 shrink-0 shadow-2xs"
+                    title={reason && reason.trim().toUpperCase() !== 'NONE' ? reason : 'Rechazada por políticas de Meta'}
                   >
-                    <AlertCircle size={12} className="shrink-0" />
-                    RECHAZADA
+                    <AlertCircle size={12} className="shrink-0 text-rose-500" />
+                    <span>RECHAZADA</span>
                   </span>
                 )
               default:
                 return (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-black bg-zinc-500/15 text-zinc-400 border border-zinc-500/30 shrink-0 whitespace-nowrap">
-                    <Info size={12} className="shrink-0" />
-                    NO CREADA AÚN
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black bg-zinc-500/15 text-zinc-500 dark:text-zinc-400 border border-zinc-500/30 shrink-0 shadow-2xs">
+                    <Info size={12} className="shrink-0 text-zinc-400" />
+                    <span>NO CREADA AÚN</span>
                   </span>
                 )
             }
@@ -2314,8 +2314,8 @@ export default function WhatsAppIntegrationSettings() {
                 </button>
               </div>
 
-              {/* Grid de las 4 Plantillas Estándar (Responsivo: 1 col en tablet/móvil, 2 cols en pantallas anchas) */}
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 sm:gap-6">
+              {/* Grid de las 4 Plantillas Estándar (Responsivo) */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
                 {standardTemplatesList.map((tpl) => {
                   const metaTpl = templatesData[tpl.name]
                   const status = metaTpl?.status || 'NOT_CREATED'
@@ -2324,20 +2324,20 @@ export default function WhatsAppIntegrationSettings() {
                   return (
                     <div
                       key={tpl.id}
-                      className="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/40 p-4 sm:p-6 flex flex-col justify-between hover:border-emerald-500/40 transition-all shadow-sm space-y-4 overflow-hidden relative"
+                      className="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/40 p-4 sm:p-6 flex flex-col justify-between hover:border-emerald-500/40 transition-all shadow-sm space-y-4 overflow-hidden relative min-w-0 w-full"
                     >
                       <div className="min-w-0 space-y-3">
-                        {/* Fila superior: Categoría + Estado en Meta (wrap responsivo) */}
-                        <div className="flex items-center justify-between gap-2 flex-wrap pb-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
+                        {/* Fila superior: Categoría + Estado en Meta (wrap responsivo con delimitación limpia) */}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-zinc-200/50 dark:border-zinc-800/60">
+                          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                             <span className="text-[10px] font-black uppercase tracking-wider text-emerald-500 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20 shrink-0">
                               {tpl.category}
                             </span>
-                            <span className="text-[10px] font-bold text-zinc-400 dark:text-zinc-500">
+                            <span className="text-[10px] font-bold text-zinc-400 dark:text-zinc-500 truncate">
                               · {tpl.badgeText}
                             </span>
                           </div>
-                          <div className="shrink-0">
+                          <div className="self-start sm:self-auto shrink-0">
                             {getStatusBadge(status, rejectedReason)}
                           </div>
                         </div>
@@ -2365,10 +2365,10 @@ export default function WhatsAppIntegrationSettings() {
                           </div>
                         </div>
 
-                        {/* Motivo de rechazo de Meta: SÓLO visible si fue REJECTED y el motivo es real */}
-                        {status === 'REJECTED' && rejectedReason && rejectedReason !== 'NONE' && (
+                        {/* Motivo de rechazo de Meta: SÓLO visible si fue REJECTED y el motivo es real (nunca 'NONE') */}
+                        {status === 'REJECTED' && rejectedReason && rejectedReason.trim().toUpperCase() !== 'NONE' && (
                           <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-400 text-xs flex items-start gap-2">
-                            <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                            <AlertCircle size={14} className="shrink-0 mt-0.5 text-rose-500" />
                             <div className="min-w-0">
                               <p className="font-bold">Motivo de rechazo de Meta:</p>
                               <p className="text-[11px] mt-0.5 break-words">{rejectedReason}</p>
