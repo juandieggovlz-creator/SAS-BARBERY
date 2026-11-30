@@ -5,6 +5,12 @@ import { decrypt } from '@/lib/auth'
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname
 
+  // ── -1. VERIFICACIÓN DE PROPIEDAD GOOGLE SEARCH CONSOLE (permanente) ─────
+  // Archivo estático en /public; nunca debe pasar por auth, onboarding ni mantenimiento.
+  if (pathname === '/google06b827d112540934.html') {
+    return NextResponse.next()
+  }
+
   // ── 0. MODO DE MANTENIMIENTO CONTROLADO (503) ───────────────────────────
   const isMaintenance = process.env.MAINTENANCE_MODE === 'true'
   if (isMaintenance) {
