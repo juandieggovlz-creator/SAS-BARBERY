@@ -153,7 +153,7 @@ export class WhatsAppService {
       const conversation = await prisma.whatsAppConversation.findFirst({
         where: {
           businessId,
-          clientPhone: normalized,
+          customerPhone: normalized,
         },
         select: {
           lastCustomerMessageAt: true,
@@ -1187,15 +1187,15 @@ ${reservationUrl}`
       // Actualizar o crear conversación y refrescar lastCustomerMessageAt
       await prisma.whatsAppConversation.upsert({
         where: {
-          businessId_clientPhone: {
+          businessId_customerPhone: {
             businessId: business.id,
-            clientPhone: from
+            customerPhone: from
           }
         },
         create: {
           businessId: business.id,
-          clientPhone: from,
-          status: 'IDLE',
+          customerPhone: from,
+          state: 'IDLE',
           lastCustomerMessageAt: new Date()
         },
         update: {
