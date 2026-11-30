@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { recordAuditLog } from '@/lib/audit'
 import { getEffectiveSubscription } from '@/lib/commercial-permissions'
-import { sendSentinelNotification } from '@/lib/telegram-sentinel'
+import { notifySentinelPlanRequest } from '@/lib/telegram-sentinel'
 
 export const dynamic = 'force-dynamic'
 
@@ -179,29 +179,26 @@ export async function POST(request: Request) {
       }
     })
 
-    // Notificación en tiempo real al Super Admin mediante BarberOS Sentinel en Telegram
-    const formattedPrice = totalAmount.toLocaleString('es-CO')
-    sendSentinelNotification({
-      type: 'PLAN_REQUEST',
-      priority: 'ALTA',
-      title: '📋 Nueva Solicitud de Plan BarberOS',
-      message:
-        `<b>Barbería:</b> ${business.name}\n` +
-        `<b>Slug:</b> <code>${business.slug}</code>\n` +
-        `<b>Plan Solicitado:</b> ⭐️ <b>${selectedPlan.name}</b> (${billingCycle})\n` +
-        `<b>Inversión:</b> $${formattedPrice} COP\n` +
-        `<b>Contacto:</b> ${planRequest.contactName} | <code>${planRequest.contactPhone || 'Sin teléfono'}</code>\n` +
-        `<b>Email:</b> ${planRequest.contactEmail}\n` +
-        `<b>Estado actual:</b> ${effectiveSub.statusLabel}\n` +
-        (paymentReference ? `<b>Ref. Pago:</b> <code>${paymentReference}</code> (${paymentMethod})\n` : '') +
-        (notes ? `<b>Notas cliente:</b> <i>${notes}</i>\n` : ''),
-      actionUrl: 'https://sas-barbery.vercel.app/superadmin/billing',
-      buttons: [
-        { text: '💳 Ver en Super Admin', url: 'https://sas-barbery.vercel.app/superadmin/billing' }
-      ]
-    }).catch(sentinelErr => {
+    // Notificación en tiempo real al Super Admin mediante BarberOS Sentinel en Telegram (AWAITED)
+    try {
+      await notifySentinelPlanRequest({
+        requestId: planRequest.id,
+        businessName: business.name,
+        businessSlug: business.slug,
+        planName: selectedPlan.name,
+        billingCycle,
+        amount: totalAmount,
+        contactName: planRequest.contactName,
+        contactEmail: planRequest.contactEmail,
+        contactPhone: planRequest.contactPhone,
+        statusLabel: effectiveSub.statusLabel,
+        paymentMethod,
+        paymentReference,
+        notes
+      })
+    } catch (sentinelErr) {
       console.warn('[Sentinel Plan Request Alert Error]:', sentinelErr)
-    })
+    }
 
     return NextResponse.json({
       success: true,

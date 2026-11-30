@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
-import { getTelegramWebhookInfo } from '@/lib/telegram'
+import { getTelegramWebhookInfo, setTelegramWebhook } from '@/lib/telegram'
 import { sendSentinelNotification, retryFailedSentinelNotifications } from '@/lib/telegram-sentinel'
 
 export const dynamic = 'force-dynamic'
@@ -97,6 +97,17 @@ export async function POST(request: Request) {
         success: true,
         message: `Reintento finalizado: ${retryResult.successful} de ${retryResult.retried} notificaciones entregadas con éxito.`
       })
+    }
+
+    if (action === 'sync_webhook') {
+      const webhookUrl = process.env.TELEGRAM_WEBHOOK_URL || 'https://sas-barbery.vercel.app/api/telegram/webhook'
+      const secretToken = process.env.TELEGRAM_WEBHOOK_SECRET
+      const setRes = await setTelegramWebhook(webhookUrl, secretToken)
+      if (setRes.ok) {
+        return NextResponse.json({ success: true, message: 'Webhook de Telegram registrado y sincronizado exitosamente.' })
+      } else {
+        return NextResponse.json({ success: false, error: setRes.description || 'Fallo al registrar webhook' }, { status: 500 })
+      }
     }
 
     return NextResponse.json({ error: 'Acción no reconocida' }, { status: 400 })

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { recordAuditLog } from '@/lib/audit'
 import { getEffectiveSubscription, canAddBranch } from '@/lib/commercial-permissions'
+import { sendSentinelNotification } from '@/lib/telegram-sentinel'
 
 export const dynamic = 'force-dynamic'
 
@@ -378,6 +379,26 @@ export async function POST(request: Request) {
         branchSlug: newBranch.slug
       }
     })
+
+    // Notificación en tiempo real a BarberOS Sentinel
+    try {
+      await sendSentinelNotification({
+        type: 'NEW_BRANCH_CREATED',
+        priority: 'MEDIA',
+        title: '🏢 Nueva Sede Agregada',
+        message:
+          `<b>Empresa Matriz:</b> ${company.name}\n` +
+          `<b>Nueva Sede:</b> ${newBranch.name}\n` +
+          `<b>Slug:</b> <code>${newBranch.slug}</code>\n` +
+          `<b>Dirección:</b> ${newBranch.address || 'No especificada'}\n` +
+          `<b>Teléfono:</b> ${newBranch.phone || 'No especificado'}`,
+        actionUrl: `https://sas-barbery.vercel.app/superadmin/businesses/${newBranch.id}`,
+        metadata: { branchId: newBranch.id, companyId: company.id },
+        dedupKey: `branch_create_${newBranch.id}`
+      })
+    } catch (sentinelErr) {
+      console.error('[Sentinel New Branch Alert Error]:', sentinelErr)
+    }
 
     return NextResponse.json({
       success: true,

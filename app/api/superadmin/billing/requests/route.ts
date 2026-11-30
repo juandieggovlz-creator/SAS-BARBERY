@@ -184,19 +184,24 @@ export async function PATCH(request: Request) {
       }
     })
 
-    // Notificar en Telegram Sentinel si el estado cambió
+    // Notificar en Telegram Sentinel si el estado cambió (AWAITED)
     if (status && status !== currentReq.status) {
-      sendSentinelNotification({
-        type: 'PLAN_REQUEST_STATUS_UPDATE',
-        priority: 'MEDIA',
-        title: '🔄 Solicitud de Plan Actualizada',
-        message:
-          `<b>Barbería:</b> ${currentReq.business.name}\n` +
-          `<b>Plan:</b> ${currentReq.plan.name}\n` +
-          `<b>Nuevo Estado:</b> <code>${status}</code>\n` +
-          (adminNotes ? `<b>Nota Admin:</b> ${adminNotes}\n` : ''),
-        actionUrl: 'https://sas-barbery.vercel.app/superadmin/billing'
-      }).catch(err => console.error('[Sentinel Request Update Error]:', err))
+      try {
+        await sendSentinelNotification({
+          type: 'PLAN_REQUEST_STATUS_UPDATE',
+          priority: status === 'REJECTED' ? 'ALTA' : 'MEDIA',
+          title: status === 'REJECTED' ? '❌ Solicitud de Plan Rechazada' : '🔄 Solicitud de Plan Actualizada',
+          message:
+            `<b>Barbería:</b> ${currentReq.business.name}\n` +
+            `<b>Plan:</b> ${currentReq.plan.name}\n` +
+            `<b>Nuevo Estado:</b> <code>${status}</code>\n` +
+            (adminNotes ? `<b>Nota Admin:</b> ${adminNotes}\n` : ''),
+          actionUrl: 'https://sas-barbery.vercel.app/superadmin/billing',
+          dedupKey: `plan_req_stat_${requestId}_${status}`
+        })
+      } catch (err) {
+        console.error('[Sentinel Request Update Error]:', err)
+      }
     }
 
     return NextResponse.json({

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { recordAuditLog } from '@/lib/audit'
-import { sendSentinelNotification } from '@/lib/telegram-sentinel'
+import { sendSentinelNotification, notifySentinelSubscriptionExpiring } from '@/lib/telegram-sentinel'
 import { getEffectiveSubscription } from '@/lib/commercial-permissions'
 
 export const dynamic = 'force-dynamic'
@@ -66,51 +66,49 @@ export async function GET(request: Request) {
           }
         }).catch(() => {})
 
+        // Notificación al Super Admin sobre expiración a Sandbox
+        try {
+          await sendSentinelNotification({
+            type: 'SUBSCRIPTION_EXPIRED_SANDBOX',
+            priority: 'ALTA',
+            title: `🛑 Suscripción Comercial Expirada: ${b.name}`,
+            message:
+              `<b>Barbería:</b> ${b.name} (<code>${b.slug}</code>)\n` +
+              `<b>Plan:</b> ${sub.plan?.name || 'Trial/Básico'}\n` +
+              `<b>Estado:</b> Pasó a Modo Sandbox (reservas online en pausa)\n` +
+              `<b>Contacto:</b> ${b.phone || b.email || 'Sin contacto directo'}\n` +
+              `<i>Oportunidad de contactar al cliente para reactivación de plan.</i>`,
+            actionUrl: `https://sas-barbery.vercel.app/superadmin/businesses/${b.id}`,
+            dedupKey: `sub_exp_sbx_${b.id}_${now.toISOString().slice(0, 10)}`
+          })
+        } catch (sentinelErr) {
+          console.error('[Sentinel Expired Sandbox Alert Error]:', sentinelErr)
+        }
+
         continue
       }
 
-      // 2. Caso: Por expirar
+      // 2. Caso: Por expirar (AWAITED con deduplicación diaria)
       if (sub.expiresAt) {
         const remainingDays = sub.daysRemaining || 0
 
-        if (remainingDays === 7) {
-          results.expiringIn7Days.push(b.name)
-          sendSentinelNotification({
-            type: 'SUBSCRIPTION_EXPIRING_7D',
-            priority: 'MEDIA',
-            title: `⏳ Suscripción vence en 7 días: ${b.name}`,
-            message:
-              `<b>Barbería:</b> ${b.name} (<code>${b.slug}</code>)\n` +
-              `<b>Estado:</b> ${sub.statusLabel}\n` +
-              `<b>Contacto:</b> ${b.phone || b.email || 'Sin contacto directo'}\n` +
-              `<i>Oportunidad de contactar al cliente para renovar su plan comercial.</i>`,
-            actionUrl: `https://sas-barbery.vercel.app/superadmin/businesses/${b.id}`
-          }).catch(() => {})
-        } else if (remainingDays === 3) {
-          results.expiringIn3Days.push(b.name)
-          sendSentinelNotification({
-            type: 'SUBSCRIPTION_EXPIRING_3D',
-            priority: 'ALTA',
-            title: `⚠️ Suscripción vence en 3 días: ${b.name}`,
-            message:
-              `<b>Barbería:</b> ${b.name} (<code>${b.slug}</code>)\n` +
-              `<b>Vigencia:</b> 3 días restantes\n` +
-              `<b>Plan actual:</b> ${sub.plan.name}\n` +
-              `<i>Requiere seguimiento comercial urgente.</i>`,
-            actionUrl: `https://sas-barbery.vercel.app/superadmin/businesses/${b.id}`
-          }).catch(() => {})
-        } else if (remainingDays === 1) {
-          results.expiringIn1Day.push(b.name)
-          sendSentinelNotification({
-            type: 'SUBSCRIPTION_EXPIRING_1D',
-            priority: 'CRITICA',
-            title: `🚨 ÚLTIMO DÍA de suscripción: ${b.name}`,
-            message:
-              `<b>Barbería:</b> ${b.name} (<code>${b.slug}</code>)\n` +
-              `<b>Vigencia:</b> Expira en menos de 24 horas.\n` +
-              `<i>Si no renueva, sus reservas online pasarán a pausa en Modo Sandbox.</i>`,
-            actionUrl: `https://sas-barbery.vercel.app/superadmin/businesses/${b.id}`
-          }).catch(() => {})
+        if (remainingDays === 7 || remainingDays === 3 || remainingDays === 1) {
+          if (remainingDays === 7) results.expiringIn7Days.push(b.name)
+          if (remainingDays === 3) results.expiringIn3Days.push(b.name)
+          if (remainingDays === 1) results.expiringIn1Day.push(b.name)
+
+          try {
+            await notifySentinelSubscriptionExpiring({
+              businessId: b.id,
+              businessName: b.name,
+              businessSlug: b.slug,
+              daysRemaining: remainingDays,
+              planName: sub.plan.name,
+              contact: b.phone || b.email || undefined
+            })
+          } catch (sentinelErr) {
+            console.error(`[Sentinel Expiring ${remainingDays}d Alert Error]:`, sentinelErr)
+          }
         }
       }
     }

@@ -252,13 +252,17 @@ export async function POST(request: Request) {
       }
     })
 
-    sendSentinelNotification({
-      type: 'SUPERADMIN_IMPERSONATION',
-      priority: 'MEDIA',
-      title: '🛡️ Inicio de Sesión de Soporte (Impersonation)',
-      message: `<b>Super Admin ID:</b> <code>${session.userId}</code>\n<b>Barbería Objetivo:</b> ${business.name} (<code>${business.slug}</code>)\n<b>Panel:</b> ${targetPanel}\n<b>Motivo:</b> ${cleanReason}`,
-      actionUrl: `https://sas-barbery.vercel.app/superadmin/businesses/${business.id}`
-    }).catch(err => console.error('[Sentinel Impersonate Dispatch Error]:', err))
+    try {
+      await sendSentinelNotification({
+        type: 'SUPERADMIN_IMPERSONATION',
+        priority: 'MEDIA',
+        title: '🛡️ Inicio de Sesión de Soporte (Impersonation)',
+        message: `<b>Super Admin ID:</b> <code>${session.userId}</code>\n<b>Barbería Objetivo:</b> ${business.name} (<code>${business.slug}</code>)\n<b>Panel:</b> ${targetPanel}\n<b>Motivo:</b> ${cleanReason}`,
+        actionUrl: `https://sas-barbery.vercel.app/superadmin/businesses/${business.id}`
+      })
+    } catch (err) {
+      console.error('[Sentinel Impersonate Dispatch Error]:', err)
+    }
 
     return NextResponse.json({
       success: true,

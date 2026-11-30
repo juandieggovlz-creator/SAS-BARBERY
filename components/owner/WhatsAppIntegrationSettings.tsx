@@ -353,18 +353,18 @@ export default function WhatsAppIntegrationSettings() {
     const metaAppId = process.env.NEXT_PUBLIC_META_APP_ID
     if (!metaAppId) return
 
-    ;(window as any).fbAsyncInit = function () {
-      try {
-        ;(window as any).FB.init({
-          appId: metaAppId,
-          autoLogAppEvents: true,
-          xfbml: true,
-          version: 'v22.0'
-        })
-      } catch (e) {
-        console.warn('Error inicializando FB SDK:', e)
+      ; (window as any).fbAsyncInit = function () {
+        try {
+          ; (window as any).FB.init({
+            appId: metaAppId,
+            autoLogAppEvents: true,
+            xfbml: true,
+            version: 'v22.0'
+          })
+        } catch (e) {
+          console.warn('Error inicializando FB SDK:', e)
+        }
       }
-    }
 
     if (!document.getElementById('facebook-jssdk')) {
       const script = document.createElement('script')
@@ -621,7 +621,7 @@ export default function WhatsAppIntegrationSettings() {
     const launchSignup = () => {
       if (typeof window !== 'undefined' && (window as any).FB) {
         try {
-          ;(window as any).FB.login(
+          ; (window as any).FB.login(
             function (response: any) {
               if (hasCompleted) return
               clearTimeout(watchdogTimer)
@@ -641,15 +641,17 @@ export default function WhatsAppIntegrationSettings() {
                   .then(function (result: { ok: boolean; data: any }) {
                     if (result.ok && result.data.success) {
                       toast.success(result.data.message || '¡WhatsApp Business conectado exitosamente con Meta! 🚀', { id: toastId })
-                      setData(function (prev: any) { return prev ? {
-                        ...prev,
-                        provider: 'META',
-                        connectionStatus: 'CONNECTED',
-                        isEnabled: true,
-                        phoneNumber: result.data.phoneNumber || prev.phoneNumber,
-                        metaPhoneNumberId: result.data.phoneNumberId || prev.metaPhoneNumberId,
-                        metaWabaId: result.data.wabaId || prev.metaWabaId
-                      } : null })
+                      setData(function (prev: any) {
+                        return prev ? {
+                          ...prev,
+                          provider: 'META',
+                          connectionStatus: 'CONNECTED',
+                          isEnabled: true,
+                          phoneNumber: result.data.phoneNumber || prev.phoneNumber,
+                          metaPhoneNumberId: result.data.phoneNumberId || prev.metaPhoneNumberId,
+                          metaWabaId: result.data.wabaId || prev.metaWabaId
+                        } : null
+                      })
                       setShowMetaModal(false)
                       fetchConfig()
                     } else {
@@ -702,7 +704,7 @@ export default function WhatsAppIntegrationSettings() {
       }
       script.onload = () => {
         try {
-          ;(window as any).FB.init({
+          ; (window as any).FB.init({
             appId: metaAppId,
             autoLogAppEvents: true,
             xfbml: true,
@@ -947,26 +949,23 @@ export default function WhatsAppIntegrationSettings() {
 
           {/* Toggle Principal de Activación */}
           <div className="flex items-center gap-3 bg-zinc-50 dark:bg-zinc-800/60 p-2 px-4 rounded-2xl border border-zinc-200/60 dark:border-zinc-800">
-            <span className={`text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-full transition-all ${
-              data.isEnabled
+            <span className={`text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-full transition-all ${data.isEnabled
                 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
                 : 'bg-zinc-800 text-zinc-400 border border-zinc-700'
-            }`}>
+              }`}>
               {data.isEnabled ? 'Módulo Activo' : 'Módulo Inactivo'}
             </span>
             <button
               type="button"
               onClick={() => handleSave({ isEnabled: !data.isEnabled })}
-              className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 cursor-pointer p-0.5 shrink-0 ${
-                data.isEnabled
+              className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 cursor-pointer p-0.5 shrink-0 ${data.isEnabled
                   ? 'bg-emerald-500 shadow-[0_0_18px_rgba(16,185,129,0.75)] ring-2 ring-emerald-300/80 border border-emerald-400'
                   : 'bg-zinc-700 dark:bg-zinc-800 border border-zinc-600 dark:border-zinc-700'
-              }`}
+                }`}
             >
               <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white shadow-[0_2px_6px_rgba(0,0,0,0.5)] transition-transform duration-300 ${
-                  data.isEnabled ? 'translate-x-5' : 'translate-x-0.5'
-                }`}
+                className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white shadow-[0_2px_6px_rgba(0,0,0,0.5)] transition-transform duration-300 ${data.isEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                  }`}
               />
             </button>
           </div>
@@ -1032,11 +1031,10 @@ export default function WhatsAppIntegrationSettings() {
               CARD: META CLOUD API (CONEXIÓN OFICIAL EXPANDIDA Y CENTRADA)
              ══════════════════════════════════════════════════════════════ */}
           <div
-            className={`w-full rounded-3xl transition-all duration-500 relative overflow-hidden backdrop-blur-xl ${
-              isMetaActive
+            className={`w-full rounded-3xl transition-all duration-500 relative overflow-hidden backdrop-blur-xl ${isMetaActive
                 ? 'shadow-[0_0_60px_-10px_rgba(0,129,251,0.4)] border-2 border-[#0081FB]/80 ring-1 ring-[#0081FB]/30'
                 : 'border border-white/10 hover:border-[#0081FB]/30 shadow-xl'
-            }`}
+              }`}
             style={{ background: 'linear-gradient(145deg, #070e1c 0%, #0b172a 45%, #060c18 100%)' }}
           >
             {/* Ambient Lighting Orbs */}
@@ -1076,13 +1074,11 @@ export default function WhatsAppIntegrationSettings() {
                   <button
                     type="button"
                     onClick={() => handleSelectProvider('META')}
-                    className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 cursor-pointer p-0.5 shrink-0 shadow-inner ${
-                      isMetaActive ? 'bg-[#0081FB] shadow-[0_0_16px_rgba(0,129,251,0.7)] ring-2 ring-blue-300 border border-blue-400' : 'bg-zinc-800 border border-zinc-700/60'
-                    }`}
+                    className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 cursor-pointer p-0.5 shrink-0 shadow-inner ${isMetaActive ? 'bg-[#0081FB] shadow-[0_0_16px_rgba(0,129,251,0.7)] ring-2 ring-blue-300 border border-blue-400' : 'bg-zinc-800 border border-zinc-700/60'
+                      }`}
                   >
-                    <span className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white transition-transform duration-300 shadow-[0_2px_6px_rgba(0,0,0,0.5)] ${
-                      isMetaActive ? 'translate-x-5' : 'translate-x-0.5'
-                    }`} />
+                    <span className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white transition-transform duration-300 shadow-[0_2px_6px_rgba(0,0,0,0.5)] ${isMetaActive ? 'translate-x-5' : 'translate-x-0.5'
+                      }`} />
                   </button>
                 </div>
               </div>
@@ -1199,7 +1195,7 @@ export default function WhatsAppIntegrationSettings() {
                       ) : (
                         <>
                           <svg viewBox="0 0 24 24" className="w-5 h-5 fill-white shrink-0 group-hover:scale-110 transition-transform">
-                            <path d="M6.915 4.03c-1.968 0-3.683 1.28-4.871 3.113C.704 9.208 0 11.883 0 14.449c0 .706.07 1.369.21 1.973a6.624 6.624 0 0 0 .265.86 5.297 5.297 0 0 0 .371.761c.696 1.159 1.818 1.927 3.593 1.927 1.497 0 2.633-.671 3.965-2.444.76-1.012 1.144-1.626 2.663-4.32l.756-1.339.186-.325c.061.1.121.196.183.3l2.152 3.595c.724 1.21 1.665 2.556 2.47 3.314 1.046.987 1.992 1.22 3.06 1.22 1.075 0 1.876-.355 2.455-.843a3.743 3.743 0 0 0 .81-.973c.542-.939.861-2.127.861-3.745 0-2.72-.681-5.357-2.084-7.45-1.282-1.912-2.957-2.93-4.716-2.93-1.047 0-2.088.467-3.053 1.308-.652.57-1.257 1.29-1.82 2.05-.69-.875-1.335-1.547-1.958-2.056-1.182-.966-2.315-1.303-3.454-1.303zm10.16 2.053c1.147 0 2.188.758 2.992 1.999 1.132 1.748 1.647 4.195 1.647 6.4 0 1.548-.368 2.9-1.839 2.9-.58 0-1.027-.23-1.664-1.004-.496-.601-1.343-1.878-2.832-4.358l-.617-1.028a44.908 44.908 0 0 0-1.255-1.98c.07-.109.141-.224.211-.327 1.12-1.667 2.118-2.602 3.358-2.602zm-10.201.553c1.265 0 2.058.791 2.675 1.446.307.327.737.871 1.234 1.579l-1.02 1.566c-.757 1.163-1.882 3.017-2.837 4.338-1.191 1.649-1.81 1.817-2.486 1.817-.524 0-1.038-.237-1.383-.794-.263-.426-.464-1.13-.464-2.046 0-2.221.63-4.535 1.66-6.088.454-.687.964-1.226 1.533-1.533a2.264 2.264 0 0 1 1.088-.285z"/>
+                            <path d="M6.915 4.03c-1.968 0-3.683 1.28-4.871 3.113C.704 9.208 0 11.883 0 14.449c0 .706.07 1.369.21 1.973a6.624 6.624 0 0 0 .265.86 5.297 5.297 0 0 0 .371.761c.696 1.159 1.818 1.927 3.593 1.927 1.497 0 2.633-.671 3.965-2.444.76-1.012 1.144-1.626 2.663-4.32l.756-1.339.186-.325c.061.1.121.196.183.3l2.152 3.595c.724 1.21 1.665 2.556 2.47 3.314 1.046.987 1.992 1.22 3.06 1.22 1.075 0 1.876-.355 2.455-.843a3.743 3.743 0 0 0 .81-.973c.542-.939.861-2.127.861-3.745 0-2.72-.681-5.357-2.084-7.45-1.282-1.912-2.957-2.93-4.716-2.93-1.047 0-2.088.467-3.053 1.308-.652.57-1.257 1.29-1.82 2.05-.69-.875-1.335-1.547-1.958-2.056-1.182-.966-2.315-1.303-3.454-1.303zm10.16 2.053c1.147 0 2.188.758 2.992 1.999 1.132 1.748 1.647 4.195 1.647 6.4 0 1.548-.368 2.9-1.839 2.9-.58 0-1.027-.23-1.664-1.004-.496-.601-1.343-1.878-2.832-4.358l-.617-1.028a44.908 44.908 0 0 0-1.255-1.98c.07-.109.141-.224.211-.327 1.12-1.667 2.118-2.602 3.358-2.602zm-10.201.553c1.265 0 2.058.791 2.675 1.446.307.327.737.871 1.234 1.579l-1.02 1.566c-.757 1.163-1.882 3.017-2.837 4.338-1.191 1.649-1.81 1.817-2.486 1.817-.524 0-1.038-.237-1.383-.794-.263-.426-.464-1.13-.464-2.046 0-2.221.63-4.535 1.66-6.088.454-.687.964-1.226 1.533-1.533a2.264 2.264 0 0 1 1.088-.285z" />
                           </svg>
                           Conectar con WhatsApp Business (Meta)
                         </>
@@ -1350,7 +1346,7 @@ export default function WhatsAppIntegrationSettings() {
 
       {/* ───────────────────────── MÓDULO DE AUTOMATIZACIÓN Y RESPUESTAS ───────────────────────── */}
       <div className="bg-white dark:bg-zinc-900 rounded-3xl border border-zinc-200/80 dark:border-zinc-800 p-6 sm:p-8 shadow-sm">
-        
+
         {/* Barra Superior: Título + Interruptor General + Sección de Sandbox */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-zinc-100 dark:border-zinc-800">
           <div>
@@ -1411,26 +1407,25 @@ export default function WhatsAppIntegrationSettings() {
               <div className="text-right">
                 <span className="text-xs font-black uppercase tracking-wider text-zinc-900 dark:text-zinc-100 flex items-center justify-end gap-1.5">
                   <span
-                    className={`w-2 h-2 rounded-full ${
-                      isBotOperational
+                    className={`w-2 h-2 rounded-full ${isBotOperational
                         ? 'bg-emerald-500 animate-pulse'
                         : isMetaConnected
-                        ? 'bg-amber-400'
-                        : 'bg-zinc-400'
-                    }`}
+                          ? 'bg-amber-400'
+                          : 'bg-zinc-400'
+                      }`}
                   />
                   {isBotOperational
                     ? 'Bot Activo'
                     : isMetaConnected
-                    ? 'Bot en Pausa'
-                    : 'Bot Inactivo'}
+                      ? 'Bot en Pausa'
+                      : 'Bot Inactivo'}
                 </span>
                 <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
                   {isBotOperational
                     ? 'Atención activa'
                     : isMetaConnected
-                    ? 'Respuestas en pausa'
-                    : 'WhatsApp no conectado'}
+                      ? 'Respuestas en pausa'
+                      : 'WhatsApp no conectado'}
                 </p>
               </div>
               <button
@@ -1443,25 +1438,23 @@ export default function WhatsAppIntegrationSettings() {
                   }
                   handleSave({ botEnabled: !data.botEnabled })
                 }}
-                className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 p-0.5 shrink-0 ${
-                  !isMetaConnected
+                className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 p-0.5 shrink-0 ${!isMetaConnected
                     ? 'opacity-50 cursor-not-allowed bg-zinc-700 dark:bg-zinc-800 border border-zinc-600 dark:border-zinc-700'
                     : isBotOperational
-                    ? 'cursor-pointer bg-emerald-500 shadow-[0_0_18px_rgba(16,185,129,0.75)] ring-2 ring-emerald-300/80 border border-emerald-400'
-                    : 'cursor-pointer bg-zinc-700 dark:bg-zinc-800 border border-zinc-600 dark:border-zinc-700'
-                }`}
+                      ? 'cursor-pointer bg-emerald-500 shadow-[0_0_18px_rgba(16,185,129,0.75)] ring-2 ring-emerald-300/80 border border-emerald-400'
+                      : 'cursor-pointer bg-zinc-700 dark:bg-zinc-800 border border-zinc-600 dark:border-zinc-700'
+                  }`}
                 title={
                   !isMetaConnected
                     ? 'Primero conecta tu cuenta oficial de WhatsApp'
                     : isBotOperational
-                    ? 'Pausar bot de WhatsApp'
-                    : 'Activar bot de WhatsApp'
+                      ? 'Pausar bot de WhatsApp'
+                      : 'Activar bot de WhatsApp'
                 }
               >
                 <span
-                  className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white shadow-[0_2px_6px_rgba(0,0,0,0.5)] transition-transform duration-300 ${
-                    isBotOperational ? 'translate-x-5' : 'translate-x-0.5'
-                  }`}
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white shadow-[0_2px_6px_rgba(0,0,0,0.5)] transition-transform duration-300 ${isBotOperational ? 'translate-x-5' : 'translate-x-0.5'
+                    }`}
                 />
               </button>
             </div>
@@ -1473,11 +1466,10 @@ export default function WhatsAppIntegrationSettings() {
           <button
             type="button"
             onClick={() => setActiveTab('flows')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'flows'
+            className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer ${activeTab === 'flows'
                 ? 'bg-zinc-950 dark:bg-zinc-100 text-white dark:text-zinc-950 shadow-sm'
                 : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-            }`}
+              }`}
           >
             <Sparkles size={14} className={activeTab === 'flows' ? 'text-amber-500' : ''} />
             Flujos Predeterminados (3)
@@ -1486,11 +1478,10 @@ export default function WhatsAppIntegrationSettings() {
           <button
             type="button"
             onClick={() => setActiveTab('human_agents')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer relative ${
-              activeTab === 'human_agents'
+            className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer relative ${activeTab === 'human_agents'
                 ? 'bg-zinc-950 dark:bg-zinc-100 text-white dark:text-zinc-950 shadow-sm'
                 : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-            }`}
+              }`}
           >
             <Headphones size={14} />
             Gestión de Chats & Asesor Humano
@@ -1504,11 +1495,10 @@ export default function WhatsAppIntegrationSettings() {
           <button
             type="button"
             onClick={() => setActiveTab('logs')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'logs'
+            className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer ${activeTab === 'logs'
                 ? 'bg-zinc-950 dark:bg-zinc-100 text-white dark:text-zinc-950 shadow-sm'
                 : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-            }`}
+              }`}
           >
             <Clock size={14} />
             Historial de Auditoría (Logs)
@@ -1522,11 +1512,10 @@ export default function WhatsAppIntegrationSettings() {
           <button
             type="button"
             onClick={() => setActiveTab('meta_templates')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'meta_templates'
+            className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer ${activeTab === 'meta_templates'
                 ? 'bg-zinc-950 dark:bg-zinc-100 text-white dark:text-zinc-950 shadow-sm'
                 : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-            }`}
+              }`}
           >
             <ShieldCheck size={14} className={activeTab === 'meta_templates' ? 'text-emerald-500' : ''} />
             Plantillas Oficiales Meta (4)
@@ -1562,13 +1551,12 @@ export default function WhatsAppIntegrationSettings() {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full transition-all ${
-                        isBotOperational
+                      <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full transition-all ${isBotOperational
                           ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
                           : isMetaConnected
-                          ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
-                          : 'bg-zinc-800 text-zinc-500 border border-zinc-700'
-                      }`}>
+                            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
+                            : 'bg-zinc-800 text-zinc-500 border border-zinc-700'
+                        }`}>
                         {isBotOperational ? 'ACTIVO' : isMetaConnected ? 'PAUSADO' : 'SIN CONEXIÓN'}
                       </span>
                       <button
@@ -1581,25 +1569,23 @@ export default function WhatsAppIntegrationSettings() {
                           }
                           handleSave({ botEnabled: !data.botEnabled })
                         }}
-                        className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 shrink-0 p-0.5 ${
-                          !isMetaConnected
+                        className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 shrink-0 p-0.5 ${!isMetaConnected
                             ? 'opacity-50 cursor-not-allowed bg-zinc-700 dark:bg-zinc-800 border border-zinc-600 dark:border-zinc-700'
                             : isBotOperational
-                            ? 'cursor-pointer bg-emerald-500 shadow-[0_0_18px_rgba(16,185,129,0.75)] ring-2 ring-emerald-300/80 border border-emerald-400'
-                            : 'cursor-pointer bg-zinc-700 dark:bg-zinc-800 border border-zinc-600 dark:border-zinc-700'
-                        }`}
+                              ? 'cursor-pointer bg-emerald-500 shadow-[0_0_18px_rgba(16,185,129,0.75)] ring-2 ring-emerald-300/80 border border-emerald-400'
+                              : 'cursor-pointer bg-zinc-700 dark:bg-zinc-800 border border-zinc-600 dark:border-zinc-700'
+                          }`}
                         title={
                           !isMetaConnected
                             ? 'Primero conecta tu cuenta oficial de WhatsApp'
                             : isBotOperational
-                            ? 'Pausar bot de WhatsApp'
-                            : 'Activar bot de WhatsApp'
+                              ? 'Pausar bot de WhatsApp'
+                              : 'Activar bot de WhatsApp'
                         }
                       >
                         <span
-                          className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white shadow-[0_2px_6px_rgba(0,0,0,0.5)] transition-transform duration-300 ${
-                            isBotOperational ? 'translate-x-5' : 'translate-x-0.5'
-                          }`}
+                          className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white shadow-[0_2px_6px_rgba(0,0,0,0.5)] transition-transform duration-300 ${isBotOperational ? 'translate-x-5' : 'translate-x-0.5'
+                            }`}
                         />
                       </button>
                     </div>
@@ -1656,26 +1642,23 @@ export default function WhatsAppIntegrationSettings() {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full transition-all ${
-                        data.notifyBusinessOnBooking
+                      <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full transition-all ${data.notifyBusinessOnBooking
                           ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
                           : 'bg-zinc-800 text-zinc-500 border border-zinc-700'
-                      }`}>
+                        }`}>
                         {data.notifyBusinessOnBooking ? 'ACTIVO' : 'INACTIVO'}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleSave({ notifyBusinessOnBooking: !data.notifyBusinessOnBooking })}
-                        className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 cursor-pointer shrink-0 p-0.5 ${
-                          data.notifyBusinessOnBooking
+                        className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 cursor-pointer shrink-0 p-0.5 ${data.notifyBusinessOnBooking
                             ? 'bg-emerald-500 shadow-[0_0_18px_rgba(16,185,129,0.75)] ring-2 ring-emerald-300/80 border border-emerald-400'
                             : 'bg-zinc-700 dark:bg-zinc-800 border border-zinc-600 dark:border-zinc-700'
-                        }`}
+                          }`}
                       >
                         <span
-                          className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white shadow-[0_2px_6px_rgba(0,0,0,0.5)] transition-transform duration-300 ${
-                            data.notifyBusinessOnBooking ? 'translate-x-5' : 'translate-x-0.5'
-                          }`}
+                          className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white shadow-[0_2px_6px_rgba(0,0,0,0.5)] transition-transform duration-300 ${data.notifyBusinessOnBooking ? 'translate-x-5' : 'translate-x-0.5'
+                            }`}
                         />
                       </button>
                     </div>
@@ -1733,11 +1716,10 @@ export default function WhatsAppIntegrationSettings() {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full transition-all ${
-                        (data.reminderHoursBefore || 0) > 0
+                      <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full transition-all ${(data.reminderHoursBefore || 0) > 0
                           ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-[0_0_8px_rgba(16,185,129,0.3)]'
                           : 'bg-zinc-800 text-zinc-500 border border-zinc-700'
-                      }`}>
+                        }`}>
                         {(data.reminderHoursBefore || 0) > 0 ? 'ACTIVO' : 'INACTIVO'}
                       </span>
                       <button
@@ -1746,16 +1728,14 @@ export default function WhatsAppIntegrationSettings() {
                           const newHours = (data.reminderHoursBefore || 0) > 0 ? 0 : 2
                           handleSave({ reminderHoursBefore: newHours })
                         }}
-                        className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 cursor-pointer shrink-0 p-0.5 ${
-                          (data.reminderHoursBefore || 0) > 0
+                        className={`relative inline-flex h-7 w-12 items-center rounded-full transition-all duration-300 cursor-pointer shrink-0 p-0.5 ${(data.reminderHoursBefore || 0) > 0
                             ? 'bg-emerald-500 shadow-[0_0_18px_rgba(16,185,129,0.75)] ring-2 ring-emerald-300/80 border border-emerald-400'
                             : 'bg-zinc-700 dark:bg-zinc-800 border border-zinc-600 dark:border-zinc-700'
-                        }`}
+                          }`}
                       >
                         <span
-                          className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white shadow-[0_2px_6px_rgba(0,0,0,0.5)] transition-transform duration-300 ${
-                            (data.reminderHoursBefore || 0) > 0 ? 'translate-x-5' : 'translate-x-0.5'
-                          }`}
+                          className={`inline-block h-5 w-5 transform rounded-full bg-white keep-white shadow-[0_2px_6px_rgba(0,0,0,0.5)] transition-transform duration-300 ${(data.reminderHoursBefore || 0) > 0 ? 'translate-x-5' : 'translate-x-0.5'
+                            }`}
                         />
                       </button>
                     </div>
@@ -1776,11 +1756,10 @@ export default function WhatsAppIntegrationSettings() {
                           key={hrs}
                           type="button"
                           onClick={() => handleSave({ reminderHoursBefore: hrs })}
-                          className={`py-1.5 px-2 rounded-xl text-[11px] font-black transition-all cursor-pointer text-center ${
-                            data.reminderHoursBefore === hrs
+                          className={`py-1.5 px-2 rounded-xl text-[11px] font-black transition-all cursor-pointer text-center ${data.reminderHoursBefore === hrs
                               ? 'bg-amber-500 text-white shadow-sm'
                               : 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-300 dark:hover:bg-zinc-700'
-                          }`}
+                            }`}
                         >
                           {hrs === 24 ? '1 Día antes' : `${hrs}h antes`}
                         </button>
@@ -1872,22 +1851,20 @@ export default function WhatsAppIntegrationSettings() {
                   <button
                     type="button"
                     onClick={() => setChatFilter('all')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                      chatFilter === 'all'
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${chatFilter === 'all'
                         ? 'bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 shadow-sm'
                         : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-white'
-                    }`}
+                      }`}
                   >
                     Todos ({allChats.length})
                   </button>
                   <button
                     type="button"
                     onClick={() => setChatFilter('human')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                      chatFilter === 'human'
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${chatFilter === 'human'
                         ? 'bg-amber-500 text-white shadow-sm'
                         : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-amber-400'
-                    }`}
+                      }`}
                   >
                     <UserCheck size={13} />
                     Asignados a Humano ({humanChatsCount})
@@ -1895,11 +1872,10 @@ export default function WhatsAppIntegrationSettings() {
                   <button
                     type="button"
                     onClick={() => setChatFilter('bot')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                      chatFilter === 'bot'
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${chatFilter === 'bot'
                         ? 'bg-emerald-600 text-white shadow-sm'
                         : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-emerald-400'
-                    }`}
+                      }`}
                   >
                     <Bot size={13} />
                     Atendidos por Bot ({botChatsCount})
@@ -1938,11 +1914,10 @@ export default function WhatsAppIntegrationSettings() {
                         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                           {/* Datos del Cliente y Estado */}
                           <div className="flex items-center gap-3.5">
-                            <div className={`w-10 h-10 rounded-2xl flex items-center justify-center font-bold text-sm shrink-0 ${
-                              isHumanMode
+                            <div className={`w-10 h-10 rounded-2xl flex items-center justify-center font-bold text-sm shrink-0 ${isHumanMode
                                 ? 'bg-amber-500/20 text-amber-500'
                                 : 'bg-emerald-500/20 text-emerald-500'
-                            }`}>
+                              }`}>
                               {isHumanMode ? <UserCheck size={18} /> : <Bot size={18} />}
                             </div>
                             <div>
@@ -2003,11 +1978,10 @@ export default function WhatsAppIntegrationSettings() {
                                   setReplyMessage('')
                                 }
                               }}
-                              className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
-                                isReplying
+                              className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${isReplying
                                   ? 'bg-blue-600 text-white'
                                   : 'bg-blue-500/15 hover:bg-blue-500/25 text-blue-600 dark:text-blue-400 border border-blue-500/30'
-                              }`}
+                                }`}
                             >
                               <Send size={13} />
                               {isReplying ? 'Cerrar' : 'Mensaje Manual'}
@@ -2167,9 +2141,8 @@ export default function WhatsAppIntegrationSettings() {
                       return (
                         <tr key={log.id} className="hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30 transition-colors">
                           <td className="p-3 whitespace-nowrap">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              log.direction === 'OUTBOUND' ? 'bg-blue-500/10 text-blue-400' : 'bg-purple-500/10 text-purple-400'
-                            }`}>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${log.direction === 'OUTBOUND' ? 'bg-blue-500/10 text-blue-400' : 'bg-purple-500/10 text-purple-400'
+                              }`}>
                               {log.direction === 'OUTBOUND' ? 'Saliente' : 'Entrante'}
                             </span>
                           </td>
@@ -2329,13 +2302,12 @@ export default function WhatsAppIntegrationSettings() {
                   type="button"
                   onClick={handleSyncTemplates}
                   disabled={syncingTemplates || !isMetaConnected}
-                  className={`px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer shadow-lg self-start md:self-auto shrink-0 ${
-                    syncingTemplates
+                  className={`px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer shadow-lg self-start md:self-auto shrink-0 ${syncingTemplates
                       ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
                       : isMetaConnected
-                      ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-emerald-500/20 hover:scale-[1.02]'
-                      : 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
-                  }`}
+                        ? 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-emerald-500/20 hover:scale-[1.02]'
+                        : 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
+                    }`}
                 >
                   <RefreshCw size={15} className={syncingTemplates ? 'animate-spin' : ''} />
                   {syncingTemplates ? 'Sincronizando con Meta...' : 'Sincronizar Plantillas con Meta'}
@@ -2420,16 +2392,14 @@ export default function WhatsAppIntegrationSettings() {
                           type="button"
                           onClick={() => handleSave({ [tpl.toggleKey]: !tpl.currentToggle })}
                           disabled={saving}
-                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
-                            tpl.currentToggle
+                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer shrink-0 ${tpl.currentToggle
                               ? 'bg-emerald-500'
                               : 'bg-zinc-300 dark:bg-zinc-700'
-                          }`}
+                            }`}
                         >
                           <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-md transition-transform ${
-                              tpl.currentToggle ? 'translate-x-6' : 'translate-x-1'
-                            }`}
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-md transition-transform ${tpl.currentToggle ? 'translate-x-6' : 'translate-x-1'
+                              }`}
                           />
                         </button>
                       </div>
@@ -2456,11 +2426,11 @@ export default function WhatsAppIntegrationSettings() {
 
       {/* ───────────────────────── MODAL META WHATSAPP ───────────────────────── */}
       {showMetaModal && (
-        <div 
+        <div
           className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6"
           onClick={() => setShowMetaModal(false)}
         >
-          <div 
+          <div
             onClick={(e) => e.stopPropagation()}
             className="bg-[#0f172a] text-white w-full max-w-xl max-h-[90vh] rounded-3xl border border-zinc-800 shadow-2xl flex flex-col overflow-hidden animate-scaleIn relative"
           >
@@ -2494,11 +2464,10 @@ export default function WhatsAppIntegrationSettings() {
               <button
                 type="button"
                 onClick={() => setMetaModalTab('embedded')}
-                className={`pb-2.5 pt-1.5 px-3 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer ${
-                  metaModalTab === 'embedded'
+                className={`pb-2.5 pt-1.5 px-3 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer ${metaModalTab === 'embedded'
                     ? 'border-[#0081FB] text-white'
                     : 'border-transparent text-zinc-400 hover:text-zinc-200'
-                }`}
+                  }`}
               >
                 <Zap size={13} className={metaModalTab === 'embedded' ? 'text-[#0081FB]' : ''} />
                 Conexión 1 Clic (Oficial)
@@ -2506,11 +2475,10 @@ export default function WhatsAppIntegrationSettings() {
               <button
                 type="button"
                 onClick={() => setMetaModalTab('manual')}
-                className={`pb-2.5 pt-1.5 px-3 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer ${
-                  metaModalTab === 'manual'
+                className={`pb-2.5 pt-1.5 px-3 text-xs font-bold transition-all border-b-2 flex items-center gap-1.5 cursor-pointer ${metaModalTab === 'manual'
                     ? 'border-[#0081FB] text-white'
                     : 'border-transparent text-zinc-400 hover:text-zinc-200'
-                }`}
+                  }`}
               >
                 <SettingsIcon size={13} className={metaModalTab === 'manual' ? 'text-[#0081FB]' : ''} />
                 Credenciales Manuales (Tokens)
@@ -2562,7 +2530,7 @@ export default function WhatsAppIntegrationSettings() {
                         </>
                       ) : (
                         <>
-                          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-white shrink-0"><path d="M6.915 4.03c-1.968 0-3.683 1.28-4.871 3.113C.704 9.208 0 11.883 0 14.449c0 .706.07 1.369.21 1.973a6.624 6.624 0 0 0 .265.86 5.297 5.297 0 0 0 .371.761c.696 1.159 1.818 1.927 3.593 1.927 1.497 0 2.633-.671 3.965-2.444.76-1.012 1.144-1.626 2.663-4.32l.756-1.339.186-.325c.061.1.121.196.183.3l2.152 3.595c.724 1.21 1.665 2.556 2.47 3.314 1.046.987 1.992 1.22 3.06 1.22 1.075 0 1.876-.355 2.455-.843a3.743 3.743 0 0 0 .81-.973c.542-.939.861-2.127.861-3.745 0-2.72-.681-5.357-2.084-7.45-1.282-1.912-2.957-2.93-4.716-2.93-1.047 0-2.088.467-3.053 1.308-.652.57-1.257 1.29-1.82 2.05-.69-.875-1.335-1.547-1.958-2.056-1.182-.966-2.315-1.303-3.454-1.303zm10.16 2.053c1.147 0 2.188.758 2.992 1.999 1.132 1.748 1.647 4.195 1.647 6.4 0 1.548-.368 2.9-1.839 2.9-.58 0-1.027-.23-1.664-1.004-.496-.601-1.343-1.878-2.832-4.358l-.617-1.028a44.908 44.908 0 0 0-1.255-1.98c.07-.109.141-.224.211-.327 1.12-1.667 2.118-2.602 3.358-2.602zm-10.201.553c1.265 0 2.058.791 2.675 1.446.307.327.737.871 1.234 1.579l-1.02 1.566c-.757 1.163-1.882 3.017-2.837 4.338-1.191 1.649-1.81 1.817-2.486 1.817-.524 0-1.038-.237-1.383-.794-.263-.426-.464-1.13-.464-2.046 0-2.221.63-4.535 1.66-6.088.454-.687.964-1.226 1.533-1.533a2.264 2.264 0 0 1 1.088-.285z"/></svg>
+                          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-white shrink-0"><path d="M6.915 4.03c-1.968 0-3.683 1.28-4.871 3.113C.704 9.208 0 11.883 0 14.449c0 .706.07 1.369.21 1.973a6.624 6.624 0 0 0 .265.86 5.297 5.297 0 0 0 .371.761c.696 1.159 1.818 1.927 3.593 1.927 1.497 0 2.633-.671 3.965-2.444.76-1.012 1.144-1.626 2.663-4.32l.756-1.339.186-.325c.061.1.121.196.183.3l2.152 3.595c.724 1.21 1.665 2.556 2.47 3.314 1.046.987 1.992 1.22 3.06 1.22 1.075 0 1.876-.355 2.455-.843a3.743 3.743 0 0 0 .81-.973c.542-.939.861-2.127.861-3.745 0-2.72-.681-5.357-2.084-7.45-1.282-1.912-2.957-2.93-4.716-2.93-1.047 0-2.088.467-3.053 1.308-.652.57-1.257 1.29-1.82 2.05-.69-.875-1.335-1.547-1.958-2.056-1.182-.966-2.315-1.303-3.454-1.303zm10.16 2.053c1.147 0 2.188.758 2.992 1.999 1.132 1.748 1.647 4.195 1.647 6.4 0 1.548-.368 2.9-1.839 2.9-.58 0-1.027-.23-1.664-1.004-.496-.601-1.343-1.878-2.832-4.358l-.617-1.028a44.908 44.908 0 0 0-1.255-1.98c.07-.109.141-.224.211-.327 1.12-1.667 2.118-2.602 3.358-2.602zm-10.201.553c1.265 0 2.058.791 2.675 1.446.307.327.737.871 1.234 1.579l-1.02 1.566c-.757 1.163-1.882 3.017-2.837 4.338-1.191 1.649-1.81 1.817-2.486 1.817-.524 0-1.038-.237-1.383-.794-.263-.426-.464-1.13-.464-2.046 0-2.221.63-4.535 1.66-6.088.454-.687.964-1.226 1.533-1.533a2.264 2.264 0 0 1 1.088-.285z" /></svg>
                           Conectar con Meta
                         </>
                       )}
@@ -2886,9 +2854,8 @@ export default function WhatsAppIntegrationSettings() {
               {[1, 2, 3, 4].map((s) => (
                 <div
                   key={s}
-                  className={`h-1.5 rounded-full transition-all ${
-                    s <= wizardStep ? 'bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.6)]' : 'bg-zinc-800'
-                  }`}
+                  className={`h-1.5 rounded-full transition-all ${s <= wizardStep ? 'bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.6)]' : 'bg-zinc-800'
+                    }`}
                 />
               ))}
             </div>
@@ -3227,11 +3194,10 @@ export default function WhatsAppIntegrationSettings() {
                   <button
                     type="button"
                     onClick={() => setTestMode('template')}
-                    className={`p-3 rounded-2xl border text-left cursor-pointer transition-all ${
-                      testMode === 'template'
+                    className={`p-3 rounded-2xl border text-left cursor-pointer transition-all ${testMode === 'template'
                         ? 'bg-emerald-500/10 border-emerald-500/40 ring-1 ring-emerald-500/30'
                         : 'bg-zinc-950/60 border-zinc-800 hover:border-zinc-700'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-black text-white flex items-center gap-1.5">
@@ -3249,11 +3215,10 @@ export default function WhatsAppIntegrationSettings() {
                   <button
                     type="button"
                     onClick={() => setTestMode('text')}
-                    className={`p-3 rounded-2xl border text-left cursor-pointer transition-all ${
-                      testMode === 'text'
+                    className={`p-3 rounded-2xl border text-left cursor-pointer transition-all ${testMode === 'text'
                         ? 'bg-blue-500/10 border-blue-500/40 ring-1 ring-blue-500/30'
                         : 'bg-zinc-950/60 border-zinc-800 hover:border-zinc-700'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-black text-white flex items-center gap-1.5">
@@ -3312,11 +3277,10 @@ export default function WhatsAppIntegrationSettings() {
           <div className="bg-[#0f172a] text-white w-full max-w-xl rounded-3xl border border-zinc-800 p-6 sm:p-8 shadow-2xl animate-scaleIn my-8">
             <div className="flex justify-between items-center pb-4 border-b border-zinc-800 mb-5">
               <div className="flex items-center gap-2.5">
-                <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold ${
-                  selectedLogForDetail.direction === 'OUTBOUND'
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold ${selectedLogForDetail.direction === 'OUTBOUND'
                     ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
                     : 'bg-purple-500/15 text-purple-400 border border-purple-500/30'
-                }`}>
+                  }`}>
                   {selectedLogForDetail.direction === 'OUTBOUND' ? <Send size={16} /> : <MessageSquare size={16} />}
                 </div>
                 <div>
@@ -3376,7 +3340,7 @@ export default function WhatsAppIntegrationSettings() {
                     <span>Motivo del Error de Meta:</span>
                   </div>
                   <p className="text-xs leading-relaxed font-sans">{selectedLogForDetail.errorDetails}</p>
-                  
+
                   {/* Consejos guiados según código */}
                   {selectedLogForDetail.errorDetails.includes('lista de pruebas') && (
                     <div className="mt-2 pt-2 border-t border-rose-500/20 text-[11px] text-zinc-300 space-y-1">

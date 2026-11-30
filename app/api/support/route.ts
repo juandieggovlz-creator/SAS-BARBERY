@@ -173,18 +173,20 @@ export async function POST(request: Request) {
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://sas-barbery.vercel.app'
     const ticketLink = `${appUrl}/support`
 
-    // ─── 1. Notificación a Telegram Sentinel (No bloqueante) ───
-    notifySentinelTicketCreated({
-      ticketCode: ticket.ticketCode,
-      subject: ticket.subject,
-      priority: ticket.priority,
-      businessName: business?.name || 'Barbería BarberOS',
-      userEmail: senderUser?.email || 'propietario@barberos.site',
-      description: cleanDescription,
-      ticketId: ticket.id
-    }).catch(err => {
+    // ─── 1. Notificación a Telegram Sentinel (AWAITED con protección de timeout para Serverless) ───
+    try {
+      await notifySentinelTicketCreated({
+        ticketCode: ticket.ticketCode,
+        subject: ticket.subject,
+        priority: ticket.priority,
+        businessName: business?.name || 'Barbería BarberOS',
+        userEmail: senderUser?.email || 'propietario@barberos.site',
+        description: cleanDescription,
+        ticketId: ticket.id
+      })
+    } catch (err) {
       console.error('[Sentinel Error - Ticket Created]:', err)
-    })
+    }
 
     // ─── 2. Correo de Confirmación vía Resend (No bloqueante) ───
     if (senderUser?.email) {

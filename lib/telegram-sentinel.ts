@@ -24,6 +24,7 @@ export interface SentinelNotificationPayload {
   actionUrl?: string
   metadata?: Record<string, any>
   buttons?: Array<{ text: string; url?: string; callback_data?: string }>
+  dedupKey?: string
 }
 
 function getAuthorizedChatId(): string {
@@ -460,8 +461,45 @@ export async function handleTelegramUpdate(update: any, secretHeader?: string | 
 /**
  * Despachador central de notificaciones desde el backend hacia Telegram
  */
+function sanitizeTelegramUrl(rawUrl?: string): string | undefined {
+  if (!rawUrl) return undefined
+  let url = rawUrl.trim()
+  if (url.startsWith('http://localhost') || url.startsWith('http://127.0.0.1')) {
+    url = url.replace(/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/, 'https://sas-barbery.vercel.app')
+  } else if (url.startsWith('http://')) {
+    url = url.replace('http://', 'https://')
+  }
+  return url.startsWith('https://') ? url : undefined
+}
+
 export async function sendSentinelNotification(payload: SentinelNotificationPayload): Promise<{ success: boolean; error?: string }> {
   const chatId = getAuthorizedChatId()
+
+  // 1. Prevención de notificaciones duplicadas (dentro de una ventana de 2 minutos)
+  const effectiveDedupKey = payload.dedupKey || (payload.metadata && (payload.metadata.ticketId || payload.metadata.businessId || payload.metadata.requestId || payload.metadata.incidentId))
+  if (effectiveDedupKey) {
+    try {
+      const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000)
+      const existing = await prisma.auditLog.findFirst({
+        where: {
+          action: 'SENTINEL_NOTIFICATION_SENT',
+          entity: 'Sentinel',
+          createdAt: { gte: twoMinutesAgo },
+          details: {
+            path: ['dedupKey'],
+            equals: String(effectiveDedupKey)
+          }
+        }
+      })
+      if (existing) {
+        console.log(`[Sentinel] Notificación deduplicada omitida para: ${effectiveDedupKey}`)
+        return { success: true }
+      }
+    } catch (dedupErr) {
+      console.warn('[Sentinel Dedup Check Warning]:', dedupErr)
+    }
+  }
+
   const priorityIcons: Record<SentinelPriority, string> = {
     CRITICA: '🔴 [CRÍTICA]',
     ALTA: '🟠 [ALTA]',
@@ -481,16 +519,24 @@ export async function sendSentinelNotification(payload: SentinelNotificationPayl
   const keyboard: TelegramInlineKeyboardMarkup = { inline_keyboard: [] }
 
   if (payload.buttons && payload.buttons.length > 0) {
-    const row = payload.buttons.map(b => ({
-      text: b.text,
-      url: b.url,
-      callback_data: b.callback_data
-    }))
-    keyboard.inline_keyboard.push(row)
+    const row = payload.buttons
+      .map(b => {
+        const cleanUrl = sanitizeTelegramUrl(b.url)
+        return {
+          text: b.text,
+          url: cleanUrl,
+          callback_data: !cleanUrl && !b.callback_data ? 'p:panel' : b.callback_data
+        }
+      })
+      .filter(b => b.url || b.callback_data)
+    if (row.length > 0) {
+      keyboard.inline_keyboard.push(row)
+    }
   }
 
-  if (payload.actionUrl) {
-    keyboard.inline_keyboard.push([{ text: '🔗 Ver en Plataforma', url: payload.actionUrl }])
+  const cleanActionUrl = sanitizeTelegramUrl(payload.actionUrl)
+  if (cleanActionUrl) {
+    keyboard.inline_keyboard.push([{ text: '🔗 Ver en Plataforma', url: cleanActionUrl }])
   }
 
   keyboard.inline_keyboard.push([{ text: '📊 Abrir Panel Sentinel', callback_data: 'p:panel' }])
@@ -509,6 +555,7 @@ export async function sendSentinelNotification(payload: SentinelNotificationPayl
       title: payload.title,
       priority: payload.priority,
       success,
+      dedupKey: effectiveDedupKey || null,
       description: res?.description || null
     }
   })
@@ -696,4 +743,253 @@ export async function notifySentinelTicketReply(params: {
     return { success: false, error: err?.message || 'Error notificando Sentinel' }
   }
 }
+
+/**
+ * 1. Notifica sobre el registro de un nuevo negocio en la plataforma
+ */
+export async function notifySentinelBusinessRegistered(params: {
+  businessId: string
+  name: string
+  slug: string
+  ownerEmail: string
+  address?: string | null
+  phone?: string | null
+  origin?: string
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://sas-barbery.vercel.app'
+    const message =
+      `<b>Nombre:</b> ${params.name}\n` +
+      `<b>Slug:</b> <code>${params.slug}</code>\n` +
+      `<b>Propietario:</b> <code>${params.ownerEmail}</code>\n` +
+      `<b>Dirección:</b> ${params.address || 'No especificada'}\n` +
+      `<b>Teléfono:</b> ${params.phone || 'No especificado'}\n` +
+      (params.origin ? `<b>Origen:</b> ${params.origin}\n` : '')
+
+    return await sendSentinelNotification({
+      type: 'NEW_BUSINESS_REGISTERED',
+      priority: 'ALTA',
+      title: '🏪 Nueva Barbería Registrada',
+      message,
+      actionUrl: `${appUrl}/superadmin/businesses/${params.businessId}`,
+      metadata: { businessId: params.businessId },
+      dedupKey: `biz_reg_${params.businessId}`,
+      buttons: [
+        { text: '🏢 Ver Barbería', url: `${appUrl}/superadmin/businesses/${params.businessId}` }
+      ]
+    })
+  } catch (err: any) {
+    console.error('[Sentinel Business Register Alert Error]:', err?.message || err)
+    return { success: false, error: err?.message || 'Error notificando Sentinel' }
+  }
+}
+
+/**
+ * 2. Notifica sobre una nueva solicitud de suscripción o upgrade de plan
+ */
+export async function notifySentinelPlanRequest(params: {
+  requestId: string
+  businessName: string
+  businessSlug: string
+  planName: string
+  billingCycle: string
+  amount: number
+  contactName?: string | null
+  contactEmail?: string | null
+  contactPhone?: string | null
+  statusLabel?: string
+  paymentMethod?: string
+  paymentReference?: string
+  notes?: string
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://sas-barbery.vercel.app'
+    const formattedPrice = params.amount.toLocaleString('es-CO')
+    const message =
+      `<b>Barbería:</b> ${params.businessName}\n` +
+      `<b>Slug:</b> <code>${params.businessSlug}</code>\n` +
+      `<b>Plan Solicitado:</b> ⭐️ <b>${params.planName}</b> (${params.billingCycle})\n` +
+      `<b>Inversión:</b> $${formattedPrice} COP\n` +
+      `<b>Contacto:</b> ${params.contactName || 'Sin nombre'} | <code>${params.contactPhone || 'Sin teléfono'}</code>\n` +
+      `<b>Email:</b> ${params.contactEmail || 'Sin email'}\n` +
+      (params.statusLabel ? `<b>Estado actual:</b> ${params.statusLabel}\n` : '') +
+      (params.paymentReference ? `<b>Ref. Pago:</b> <code>${params.paymentReference}</code> (${params.paymentMethod || 'Manual'})\n` : '') +
+      (params.notes ? `<b>Notas cliente:</b> <i>${params.notes}</i>\n` : '')
+
+    return await sendSentinelNotification({
+      type: 'PLAN_REQUEST',
+      priority: 'ALTA',
+      title: '📋 Nueva Solicitud de Plan BarberOS',
+      message,
+      actionUrl: `${appUrl}/superadmin/billing`,
+      metadata: { requestId: params.requestId },
+      dedupKey: `plan_req_${params.requestId}`,
+      buttons: [
+        { text: '💳 Ver en Super Admin', url: `${appUrl}/superadmin/billing` }
+      ]
+    })
+  } catch (err: any) {
+    console.error('[Sentinel Plan Request Alert Error]:', err?.message || err)
+    return { success: false, error: err?.message || 'Error notificando Sentinel' }
+  }
+}
+
+/**
+ * 3. Notifica sobre activación o confirmación de pago de suscripción
+ */
+export async function notifySentinelSubscriptionActivated(params: {
+  businessId: string
+  businessName: string
+  businessSlug: string
+  planName: string
+  previousPlanName?: string
+  activationType: string
+  endDateFormatted: string
+  amount: number
+  paymentMethod: string
+  paymentReference?: string | null
+  adminUserId?: string
+  notes?: string | null
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://sas-barbery.vercel.app'
+    const message =
+      `<b>Barbería:</b> ${params.businessName} (<code>${params.businessSlug}</code>)\n` +
+      `<b>Plan:</b> ⭐️ <b>${params.planName}</b> ${params.previousPlanName ? `(Previo: ${params.previousPlanName})` : ''}\n` +
+      `<b>Tipo:</b> <code>${params.activationType}</code>\n` +
+      `<b>Vigencia hasta:</b> <code>${params.endDateFormatted}</code>\n` +
+      `<b>Monto Verificado:</b> $${params.amount.toLocaleString('es-CO')} COP\n` +
+      `<b>Medio de Pago:</b> ${params.paymentMethod} ${params.paymentReference ? `(Ref: <code>${params.paymentReference}</code>)` : ''}\n` +
+      (params.adminUserId ? `<b>Admin responsable:</b> <code>${params.adminUserId}</code>\n` : '') +
+      (params.notes ? `<b>Notas:</b> <i>${params.notes}</i>\n` : '')
+
+    return await sendSentinelNotification({
+      type: 'SUBSCRIPTION_ACTIVATED',
+      priority: 'ALTA',
+      title: '💎 Suscripción Activada / Pago Verificado',
+      message,
+      actionUrl: `${appUrl}/superadmin/businesses/${params.businessId}`,
+      metadata: { businessId: params.businessId },
+      dedupKey: `sub_act_${params.businessId}_${Date.now()}`
+    })
+  } catch (err: any) {
+    console.error('[Sentinel Subscription Activated Alert Error]:', err?.message || err)
+    return { success: false, error: err?.message || 'Error notificando Sentinel' }
+  }
+}
+
+/**
+ * 4. Notifica sobre vencimiento próximo de suscripción
+ */
+export async function notifySentinelSubscriptionExpiring(params: {
+  businessId: string
+  businessName: string
+  businessSlug: string
+  daysRemaining: number
+  planName: string
+  contact?: string
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://sas-barbery.vercel.app'
+    const priority: SentinelPriority = params.daysRemaining <= 1 ? 'CRITICA' : params.daysRemaining <= 3 ? 'ALTA' : 'MEDIA'
+    const icon = params.daysRemaining <= 1 ? '🚨 ÚLTIMO DÍA' : params.daysRemaining <= 3 ? '⚠️ Vence en 3 días' : '⏳ Vence en 7 días'
+
+    const message =
+      `<b>Barbería:</b> ${params.businessName} (<code>${params.businessSlug}</code>)\n` +
+      `<b>Plan actual:</b> ${params.planName}\n` +
+      `<b>Vigencia restante:</b> ${params.daysRemaining} día(s)\n` +
+      `<b>Contacto:</b> ${params.contact || 'Sin contacto directo'}\n` +
+      `<i>Contactar al cliente para coordinar su renovación comercial.</i>`
+
+    return await sendSentinelNotification({
+      type: `SUBSCRIPTION_EXPIRING_${params.daysRemaining}D`,
+      priority,
+      title: `${icon}: ${params.businessName}`,
+      message,
+      actionUrl: `${appUrl}/superadmin/businesses/${params.businessId}`,
+      metadata: { businessId: params.businessId },
+      dedupKey: `sub_exp_${params.businessId}_${params.daysRemaining}d_${new Date().toISOString().slice(0, 10)}`
+    })
+  } catch (err: any) {
+    console.error('[Sentinel Expiring Alert Error]:', err?.message || err)
+    return { success: false, error: err?.message || 'Error notificando Sentinel' }
+  }
+}
+
+/**
+ * 5. Notifica sobre suspensión o cambio de estado de negocio
+ */
+export async function notifySentinelBusinessStatusChanged(params: {
+  businessId: string
+  businessName: string
+  businessSlug?: string
+  previousStatus: string
+  newStatus: string
+  reason?: string
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://sas-barbery.vercel.app'
+    const isSuspended = params.newStatus === 'SUSPENDED' || params.newStatus === 'CANCELLED'
+
+    return await sendSentinelNotification({
+      type: 'BUSINESS_STATUS_CHANGED',
+      priority: isSuspended ? 'ALTA' : 'INFORMATIVA',
+      title: isSuspended ? '⚠️ Barbería Suspendida / Cancelada' : '✅ Estado de Barbería Actualizado',
+      message:
+        `<b>Barbería:</b> ${params.businessName}\n` +
+        `<b>Estado anterior:</b> <code>${params.previousStatus}</code>\n` +
+        `<b>Nuevo estado:</b> <code>${params.newStatus}</code>\n` +
+        `<b>Motivo:</b> ${params.reason || 'Acción administrativa desde panel Super Admin'}`,
+      actionUrl: `${appUrl}/superadmin/businesses/${params.businessId}`,
+      metadata: { businessId: params.businessId },
+      dedupKey: `biz_status_${params.businessId}_${params.newStatus}`
+    })
+  } catch (err: any) {
+    console.error('[Sentinel Business Status Alert Error]:', err?.message || err)
+    return { success: false, error: err?.message || 'Error notificando Sentinel' }
+  }
+}
+
+/**
+ * 6. Notifica sobre incidencias críticas del sistema reportadas
+ */
+export async function notifySentinelSystemIncident(params: {
+  incidentId: string
+  title: string
+  service: string
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW'
+  description: string
+  affectedBusinessesCount?: number
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://sas-barbery.vercel.app'
+    const priorityMap: Record<string, SentinelPriority> = {
+      CRITICAL: 'CRITICA',
+      HIGH: 'ALTA',
+      MEDIUM: 'MEDIA',
+      LOW: 'INFORMATIVA'
+    }
+
+    return await sendSentinelNotification({
+      type: 'SYSTEM_INCIDENT_REPORTED',
+      priority: priorityMap[params.severity] || 'ALTA',
+      title: `🚨 Incidencia del Sistema: ${params.title}`,
+      message:
+        `<b>Servicio:</b> ${params.service}\n` +
+        `<b>Severidad:</b> <code>${params.severity}</code>\n` +
+        `<b>Afectación:</b> ${params.affectedBusinessesCount || 0} barberías\n` +
+        `<b>Detalle:</b> <i>${params.description}</i>`,
+      actionUrl: `${appUrl}/superadmin/system`,
+      metadata: { incidentId: params.incidentId },
+      dedupKey: `inc_${params.incidentId}`,
+      buttons: [
+        { text: '🚨 Ver Incidencias', url: `${appUrl}/superadmin/system` }
+      ]
+    })
+  } catch (err: any) {
+    console.error('[Sentinel Incident Alert Error]:', err?.message || err)
+    return { success: false, error: err?.message || 'Error notificando Sentinel' }
+  }
+}
+
 

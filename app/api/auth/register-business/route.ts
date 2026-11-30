@@ -6,7 +6,7 @@ import bcrypt from 'bcryptjs'
 import fs from 'fs'
 import { DEFAULT_SCHEDULE } from '@/lib/schedule'
 import { uploadImageFromString } from '@/lib/cloudinary'
-import { sendSentinelNotification } from '@/lib/telegram-sentinel'
+import { notifySentinelBusinessRegistered } from '@/lib/telegram-sentinel'
 import { createEmailVerificationToken } from '@/lib/auth/email-verification'
 import { sendEmailVerificationEmail } from '@/lib/email'
 
@@ -291,14 +291,20 @@ export async function POST(request: Request) {
       console.error('Error generando token de verificación de email:', verifErr)
     }
 
-    // Notificación en segundo plano a BarberOS Sentinel
-    sendSentinelNotification({
-      type: 'NEW_BUSINESS_REGISTERED',
-      priority: 'ALTA',
-      title: '🏪 Nueva Barbería Registrada',
-      message: `<b>Nombre:</b> ${business.name}\n<b>Slug:</b> <code>${business.slug}</code>\n<b>Propietario:</b> ${user.email}\n<b>Dirección:</b> ${business.address || 'No especificada'}`,
-      actionUrl: `https://sas-barbery.vercel.app/superadmin/businesses/${business.id}`
-    }).catch(err => console.error('[Sentinel New Business Dispatch Error]:', err))
+    // Notificación en tiempo real a BarberOS Sentinel (AWAITED con protección de timeout para Serverless)
+    try {
+      await notifySentinelBusinessRegistered({
+        businessId: business.id,
+        name: business.name,
+        slug: business.slug,
+        ownerEmail: user.email,
+        address: business.address,
+        phone: business.phone,
+        origin: 'Registro Directo (Formulario)'
+      })
+    } catch (sentinelErr) {
+      console.error('[Sentinel New Business Dispatch Error]:', sentinelErr)
+    }
 
     return NextResponse.json({
       success: true,

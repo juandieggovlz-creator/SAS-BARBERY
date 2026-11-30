@@ -49,6 +49,7 @@ async function callTelegramApi<T = any>(method: string, payload?: Record<string,
       },
       body: payload ? JSON.stringify(payload) : undefined,
       cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
     })
 
     const data = await response.json()

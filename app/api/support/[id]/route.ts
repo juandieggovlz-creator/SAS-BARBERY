@@ -73,14 +73,18 @@ export async function POST(
         details: { previousStatus: ticket.status, newStatus: 'IN_PROGRESS' }
       })
 
-      notifySentinelTicketReply({
-        ticketCode: ticket.ticketCode,
-        businessName: ticket.business.name,
-        senderName,
-        senderRole: session.role,
-        message: `[REAPERTURA DE TICKET] ${reopenMsg}`,
-        ticketId
-      }).catch(err => console.error('[Sentinel Error - Ticket Reopened]:', err))
+      try {
+        await notifySentinelTicketReply({
+          ticketCode: ticket.ticketCode,
+          businessName: ticket.business.name,
+          senderName,
+          senderRole: session.role,
+          message: `[REAPERTURA DE TICKET] ${reopenMsg}`,
+          ticketId
+        })
+      } catch (err) {
+        console.error('[Sentinel Error - Ticket Reopened]:', err)
+      }
 
       return NextResponse.json({ success: true, message: newMsg, ticket: updated })
     }
@@ -131,17 +135,19 @@ export async function POST(
       }
     })
 
-    // Notificación en Telegram Sentinel (No bloqueante)
-    notifySentinelTicketReply({
-      ticketCode: ticket.ticketCode,
-      businessName: ticket.business.name,
-      senderName,
-      senderRole: session.role,
-      message: cleanMessage,
-      ticketId
-    }).catch(err => {
+    // Notificación en Telegram Sentinel (AWAITED con protección de timeout)
+    try {
+      await notifySentinelTicketReply({
+        ticketCode: ticket.ticketCode,
+        businessName: ticket.business.name,
+        senderName,
+        senderRole: session.role,
+        message: cleanMessage,
+        ticketId
+      })
+    } catch (err) {
       console.error('[Sentinel Error - Ticket Reply]:', err)
-    })
+    }
 
     return NextResponse.json({ success: true, message: newMsg })
   } catch (error) {

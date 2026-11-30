@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { recordAuditLog } from '@/lib/audit'
-import { sendSentinelNotification } from '@/lib/telegram-sentinel'
+import { notifySentinelSubscriptionActivated } from '@/lib/telegram-sentinel'
 import { addCalendarMonths, addDays, formatColombiaDate } from '@/lib/billing-dates'
 
 export const dynamic = 'force-dynamic'
@@ -189,23 +189,26 @@ export async function POST(request: Request) {
       }
     })
 
-    // Notificación en Telegram Sentinel
+    // Notificación en Telegram Sentinel (AWAITED)
     const dateFormatted = formatColombiaDate(endDate)
-    sendSentinelNotification({
-      type: 'SUBSCRIPTION_ACTIVATED',
-      priority: 'ALTA',
-      title: '💎 Suscripción Activada / Renovada',
-      message:
-        `<b>Barbería:</b> ${business.name} (<code>${business.slug}</code>)\n` +
-        `<b>Plan:</b> ⭐️ <b>${plan.name}</b> (Previo: ${previousPlanName})\n` +
-        `<b>Tipo:</b> <code>${activationType}</code>\n` +
-        `<b>Vigencia hasta:</b> <code>${dateFormatted}</code>\n` +
-        `<b>Monto Verificado:</b> $${finalAmount.toLocaleString('es-CO')} COP\n` +
-        `<b>Medio de Pago:</b> ${paymentMethod} ${paymentReference ? `(Ref: <code>${paymentReference}</code>)` : ''}\n` +
-        `<b>Admin responsable:</b> <code>${session.userId}</code>\n` +
-        (notes ? `<b>Notas:</b> <i>${notes}</i>\n` : ''),
-      actionUrl: `https://sas-barbery.vercel.app/superadmin/businesses/${business.id}`
-    }).catch(err => console.error('[Sentinel Activation Alert Error]:', err))
+    try {
+      await notifySentinelSubscriptionActivated({
+        businessId: business.id,
+        businessName: business.name,
+        businessSlug: business.slug,
+        planName: plan.name,
+        previousPlanName,
+        activationType,
+        endDateFormatted: dateFormatted,
+        amount: finalAmount,
+        paymentMethod,
+        paymentReference,
+        adminUserId: session.userId,
+        notes
+      })
+    } catch (sentinelErr) {
+      console.error('[Sentinel Activation Alert Error]:', sentinelErr)
+    }
 
     return NextResponse.json({
       success: true,

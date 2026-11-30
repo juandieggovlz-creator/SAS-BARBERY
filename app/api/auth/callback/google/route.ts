@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { createSession } from '@/lib/auth'
 import { createPersistentSession } from '@/lib/session'
 import { getClientIp } from '@/lib/rate-limit'
+import { notifySentinelBusinessRegistered } from '@/lib/telegram-sentinel'
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url)
@@ -277,6 +278,19 @@ export async function GET(request: Request) {
       persistentSession.sessionId,
       false
     )
+
+    // Notificación a BarberOS Sentinel sobre nuevo registro vía Google
+    try {
+      await notifySentinelBusinessRegistered({
+        businessId: newBusiness.id,
+        name: newBusiness.name,
+        slug: newBusiness.slug,
+        ownerEmail: newUser.email,
+        origin: 'Google OAuth (Onboarding Pendiente)'
+      })
+    } catch (sentinelErr) {
+      console.error('[Sentinel Google OAuth Business Register Error]:', sentinelErr)
+    }
 
     return NextResponse.redirect(new URL('/onboarding', requestUrl.origin))
   } catch (err: unknown) {

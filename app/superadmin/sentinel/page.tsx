@@ -117,6 +117,28 @@ export default function SentinelSuperAdminPage() {
     }
   }
 
+  const handleSyncWebhook = async () => {
+    try {
+      setActionLoading('sync')
+      const res = await fetch('/api/superadmin/sentinel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'sync_webhook' })
+      })
+      const json = await res.json()
+      if (res.ok && json.success) {
+        toast.success(json.message || 'Webhook registrado con éxito en Telegram')
+        fetchSentinelData()
+      } else {
+        toast.error(json.error || 'Error al registrar webhook')
+      }
+    } catch {
+      toast.error('Error de red al sincronizar webhook')
+    } finally {
+      setActionLoading(null)
+    }
+  }
+
   return (
     <div className="space-y-6">
       {/* ── HEADER ── */}
@@ -226,6 +248,16 @@ export default function SentinelSuperAdminPage() {
           </span>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={handleSyncWebhook}
+            disabled={actionLoading !== null}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-sky-500/10 hover:bg-sky-500/20 text-sky-500 border border-sky-500/20 transition-all disabled:opacity-50"
+            title="Registra la URL oficial del webhook en la API de Telegram"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${actionLoading === 'sync' ? 'animate-spin' : ''}`} />
+            <span>{actionLoading === 'sync' ? 'Sincronizando...' : 'Sincronizar Webhook'}</span>
+          </button>
+
           <button
             onClick={handleSendTestMessage}
             disabled={actionLoading !== null}

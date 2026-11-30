@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { recordAuditLog } from '@/lib/audit'
+import { notifySentinelSystemIncident, sendSentinelNotification } from '@/lib/telegram-sentinel'
 
 export const dynamic = 'force-dynamic'
 
@@ -172,6 +173,20 @@ export async function POST(req: Request) {
       userId: session.userId
     })
 
+    // Notificación en tiempo real a BarberOS Sentinel
+    try {
+      await notifySentinelSystemIncident({
+        incidentId: newIncident.id,
+        title: newIncident.title,
+        service: newIncident.service,
+        severity: newIncident.severity,
+        description: newIncident.description,
+        affectedBusinessesCount: newIncident.affectedBusinessesCount
+      })
+    } catch (sentinelErr) {
+      console.error('[Sentinel Incident Alert Error]:', sentinelErr)
+    }
+
     return NextResponse.json({ success: true, incident: newIncident })
   } catch (error: any) {
     console.error('Error creating incident:', error)
@@ -231,6 +246,25 @@ export async function PATCH(req: Request) {
       details: { status, resolutionNotes },
       userId: session.userId
     })
+
+    // Notificación en Telegram Sentinel cuando se resuelve
+    if (status === 'RESOLVED') {
+      try {
+        await sendSentinelNotification({
+          type: 'SYSTEM_INCIDENT_RESOLVED',
+          priority: 'INFORMATIVA',
+          title: `✅ Incidencia Resuelta: ${incidents[idx].title}`,
+          message:
+            `<b>Servicio:</b> ${incidents[idx].service}\n` +
+            `<b>Estado:</b> 🟢 Resuelto\n` +
+            (resolutionNotes ? `<b>Notas de resolución:</b> <i>${resolutionNotes}</i>` : ''),
+          actionUrl: 'https://sas-barbery.vercel.app/superadmin/system',
+          dedupKey: `inc_res_${incidentId}`
+        })
+      } catch (sentinelErr) {
+        console.error('[Sentinel Incident Resolved Error]:', sentinelErr)
+      }
+    }
 
     return NextResponse.json({ success: true, incident: incidents[idx] })
   } catch (error: any) {
