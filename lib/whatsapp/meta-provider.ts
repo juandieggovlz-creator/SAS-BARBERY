@@ -236,7 +236,7 @@ export class MetaCloudProvider {
       const data = await response.json()
 
       if (!response.ok) {
-        const errorMsg = data?.error?.message || data?.error?.error_user_msg || 'Error al enviar mensaje vía Meta API'
+        const errorMsg = this.formatMetaError(data?.error)
         console.error('Meta Cloud API Error:', data)
         return {
           success: false,
@@ -326,7 +326,7 @@ export class MetaCloudProvider {
       const data = await response.json()
 
       if (!response.ok) {
-        const errorMsg = data?.error?.message || data?.error?.error_user_msg || `Error al enviar plantilla ${templateName} vía Meta API`
+        const errorMsg = this.formatMetaError(data?.error)
         console.error(`Meta Cloud Template API Error (${templateName}):`, data)
         return {
           success: false,
