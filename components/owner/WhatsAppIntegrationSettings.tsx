@@ -2227,32 +2227,32 @@ export default function WhatsAppIntegrationSettings() {
             switch (status) {
               case 'APPROVED':
                 return (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
-                    <CheckCircle2 size={12} />
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-black bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 shrink-0 whitespace-nowrap">
+                    <CheckCircle2 size={12} className="shrink-0" />
                     APROBADA POR META
                   </span>
                 )
               case 'PENDING':
                 return (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black bg-amber-500/15 text-amber-500 border border-amber-500/30">
-                    <Clock size={12} />
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-black bg-amber-500/15 text-amber-500 border border-amber-500/30 shrink-0 whitespace-nowrap">
+                    <Clock size={12} className="shrink-0" />
                     EN REVISIÓN
                   </span>
                 )
               case 'REJECTED':
                 return (
                   <span
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black bg-rose-500/15 text-rose-500 border border-rose-500/30"
-                    title={reason || 'Rechazada por políticas de Meta'}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-black bg-rose-500/15 text-rose-500 border border-rose-500/30 shrink-0 whitespace-nowrap"
+                    title={reason && reason !== 'NONE' ? reason : 'Rechazada por políticas de Meta'}
                   >
-                    <AlertCircle size={12} />
+                    <AlertCircle size={12} className="shrink-0" />
                     RECHAZADA
                   </span>
                 )
               default:
                 return (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black bg-zinc-500/15 text-zinc-400 border border-zinc-500/30">
-                    <Info size={12} />
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-black bg-zinc-500/15 text-zinc-400 border border-zinc-500/30 shrink-0 whitespace-nowrap">
+                    <Info size={12} className="shrink-0" />
                     NO CREADA AÚN
                   </span>
                 )
@@ -2262,7 +2262,7 @@ export default function WhatsAppIntegrationSettings() {
           return (
             <div className="space-y-6">
               {/* Header de la sección de Plantillas */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-6 bg-gradient-to-r from-emerald-500/10 via-zinc-900/40 to-blue-500/10 border border-emerald-500/20 rounded-3xl">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 sm:p-6 bg-gradient-to-r from-emerald-500/10 via-zinc-900/40 to-blue-500/10 border border-emerald-500/20 rounded-3xl">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
                     <ShieldCheck size={22} className="text-emerald-500" />
@@ -2298,8 +2298,8 @@ export default function WhatsAppIntegrationSettings() {
                 </button>
               </div>
 
-              {/* Grid de las 4 Plantillas Estándar */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Grid de las 4 Plantillas Estándar (Responsivo: 1 col en tablet/móvil, 2 cols en pantallas anchas) */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 sm:gap-6">
                 {standardTemplatesList.map((tpl) => {
                   const metaTpl = templatesData[tpl.name]
                   const status = metaTpl?.status || 'NOT_CREATED'
@@ -2308,56 +2308,66 @@ export default function WhatsAppIntegrationSettings() {
                   return (
                     <div
                       key={tpl.id}
-                      className="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/40 p-6 flex flex-col justify-between hover:border-emerald-500/40 transition-all shadow-sm space-y-4"
+                      className="rounded-3xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/40 p-4 sm:p-6 flex flex-col justify-between hover:border-emerald-500/40 transition-all shadow-sm space-y-4 overflow-hidden relative"
                     >
-                      <div>
-                        {/* Cabecera de la Tarjeta */}
-                        <div className="flex items-start justify-between gap-3 mb-2">
-                          <div>
-                            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                      <div className="min-w-0 space-y-3">
+                        {/* Fila superior: Categoría + Estado en Meta (wrap responsivo) */}
+                        <div className="flex items-center justify-between gap-2 flex-wrap pb-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-500 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20 shrink-0">
                               {tpl.category}
                             </span>
-                            <h4 className="text-sm font-black text-zinc-900 dark:text-white mt-1.5 tracking-tight">
-                              {tpl.title}
-                            </h4>
-                            <p className="text-[11px] font-mono text-zinc-400">
-                              {tpl.name}
-                            </p>
+                            <span className="text-[10px] font-bold text-zinc-400 dark:text-zinc-500">
+                              · {tpl.badgeText}
+                            </span>
                           </div>
-                          {getStatusBadge(status, rejectedReason)}
+                          <div className="shrink-0">
+                            {getStatusBadge(status, rejectedReason)}
+                          </div>
                         </div>
 
-                        <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-2 leading-relaxed">
+                        {/* Título y Nombre Técnico con protección de desborde */}
+                        <div className="min-w-0">
+                          <h4 className="text-sm sm:text-base font-black text-zinc-900 dark:text-white tracking-tight break-words">
+                            {tpl.title}
+                          </h4>
+                          <p className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500 break-all select-all mt-0.5">
+                            {tpl.name}
+                          </p>
+                        </div>
+
+                        <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed break-words">
                           {tpl.description}
                         </p>
 
                         {/* Vista Previa del Contenido Oficial */}
-                        <div className="mt-4 p-3.5 rounded-2xl bg-white dark:bg-zinc-900/80 border border-zinc-200/80 dark:border-zinc-800 text-[11px] text-zinc-700 dark:text-zinc-300 leading-relaxed font-sans relative">
-                          <p className="line-clamp-4">{tpl.preview}</p>
-                          <div className="mt-2.5 pt-2 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-[10px] font-bold text-zinc-400">
-                            <span>Tipo de Botones:</span>
-                            <span className="text-emerald-500 font-mono">{tpl.buttonType}</span>
+                        <div className="p-3.5 rounded-2xl bg-white dark:bg-zinc-900/80 border border-zinc-200/80 dark:border-zinc-800 text-[11px] text-zinc-700 dark:text-zinc-300 leading-relaxed font-sans relative">
+                          <p className="line-clamp-4 break-words">{tpl.preview}</p>
+                          <div className="mt-2.5 pt-2 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold text-zinc-400">
+                            <span className="shrink-0">Tipo de Botones:</span>
+                            <span className="text-emerald-500 font-mono text-right break-words">{tpl.buttonType}</span>
                           </div>
                         </div>
 
-                        {rejectedReason && (
-                          <div className="mt-3 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-400 text-xs flex items-start gap-2">
+                        {/* Motivo de rechazo de Meta: SÓLO visible si fue REJECTED y el motivo es real */}
+                        {status === 'REJECTED' && rejectedReason && rejectedReason !== 'NONE' && (
+                          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-400 text-xs flex items-start gap-2">
                             <AlertCircle size={14} className="shrink-0 mt-0.5" />
-                            <div>
+                            <div className="min-w-0">
                               <p className="font-bold">Motivo de rechazo de Meta:</p>
-                              <p className="text-[11px] mt-0.5">{rejectedReason}</p>
+                              <p className="text-[11px] mt-0.5 break-words">{rejectedReason}</p>
                             </div>
                           </div>
                         )}
                       </div>
 
                       {/* Switch de activación de la notificación */}
-                      <div className="pt-4 border-t border-zinc-200/60 dark:border-zinc-800 flex items-center justify-between">
-                        <div>
-                          <span className="text-xs font-bold text-zinc-800 dark:text-zinc-200 block">
+                      <div className="pt-4 border-t border-zinc-200/60 dark:border-zinc-800 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-zinc-800 dark:text-zinc-200 block truncate">
                             Envío automático
                           </span>
-                          <span className="text-[10px] text-zinc-400">
+                          <span className="text-[10px] text-zinc-400 block truncate">
                             {tpl.currentToggle ? 'Activado para los clientes' : 'Desactivado temporalmente'}
                           </span>
                         </div>
@@ -2366,7 +2376,7 @@ export default function WhatsAppIntegrationSettings() {
                           type="button"
                           onClick={() => handleSave({ [tpl.toggleKey]: !tpl.currentToggle })}
                           disabled={saving}
-                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
                             tpl.currentToggle
                               ? 'bg-emerald-500'
                               : 'bg-zinc-300 dark:bg-zinc-700'
