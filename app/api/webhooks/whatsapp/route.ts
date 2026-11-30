@@ -336,11 +336,40 @@ export async function POST(request: Request) {
               for (const message of value.messages) {
                 const from = message.from // Número del cliente
                 const cleanFrom = from ? from.replace(/\D/g, '') : ''
-                const buttonPayload = message.button?.payload || message.interactive?.button_reply?.id || ''
-                const buttonText = message.button?.text || message.interactive?.button_reply?.title || ''
-                const messageText = message.text?.body || buttonText || message.interactive?.list_reply?.title || ''
+
+                const interactiveType: 'button_reply' | 'list_reply' | 'template_button' | null =
+                  message.interactive?.type === 'button_reply'
+                    ? 'button_reply'
+                    : message.interactive?.type === 'list_reply'
+                    ? 'list_reply'
+                    : message.button
+                    ? 'template_button'
+                    : null
+
+                const interactiveId: string =
+                  message.interactive?.button_reply?.id ||
+                  message.interactive?.list_reply?.id ||
+                  message.button?.payload ||
+                  ''
+
+                const interactiveTitle: string =
+                  message.interactive?.button_reply?.title ||
+                  message.interactive?.list_reply?.title ||
+                  message.button?.text ||
+                  ''
+
+                const interactiveDescription: string =
+                  message.interactive?.list_reply?.description || ''
+
+                const buttonPayload = interactiveId
+                const buttonText = interactiveTitle
+                const messageText = message.text?.body || interactiveTitle || ''
                 const messageId = message.id
                 const senderName = value.contacts?.[0]?.profile?.name
+
+                const tenantApptScope = integration.business.companyId
+                  ? { business: { companyId: integration.business.companyId } }
+                  : { businessId: integration.businessId }
 
                 // Si es un echo donde el remitente es el propio número de la barbería
                 const cleanPhone = displayPhoneNumber ? displayPhoneNumber.replace(/\D/g, '') : null
@@ -386,12 +415,22 @@ export async function POST(request: Request) {
                       provider: 'META',
                       from: cleanFrom,
                       to: integration.phoneNumber || displayPhoneNumber || 'BARBEROS',
-                      messageBody: messageText || (buttonText ? `[Botón: ${buttonText}]` : '[Mensaje interactivo de cliente]'),
+                      messageBody:
+                        message.text?.body ||
+                        (interactiveType === 'list_reply'
+                          ? `[Lista: ${interactiveTitle} (${interactiveId})]`
+                          : interactiveType
+                          ? `[Botón: ${interactiveTitle} (${interactiveId})]`
+                          : '[Mensaje interactivo de cliente]'),
                       sentAt: new Date(),
                       rawPayload: {
                         metaMessageId: messageId,
                         senderName,
                         messageType: message.type,
+                        interactiveType,
+                        interactiveId: interactiveId || null,
+                        interactiveTitle: interactiveTitle || null,
+                        interactiveDescription: interactiveDescription || null,
                         buttonPayload: buttonPayload || null,
                         raw: message
                       }
@@ -488,10 +527,15 @@ export async function POST(request: Request) {
                   const { getPublicPageUrl } = await import('@/lib/url')
                   const bookingUrl = getPublicPageUrl(integration.business.slug)
 
-                  if (upperText === 'CONFIRMAR CANCELAR' || upperText === 'SI CANCELAR' || buttonPayload === `CONFIRM_CANCEL_${pendingCancelApptId}`) {
+                  if (
+                    buttonPayload === `CONFIRM_CANCEL_${pendingCancelApptId}` ||
+                    upperText === 'CONFIRMAR CANCELAR' ||
+                    upperText === 'SI CANCELAR' ||
+                    upperText === 'SÍ CANCELAR'
+                  ) {
                     const apptToCancel = await prisma.appointment.findFirst({
-                      where: { id: pendingCancelApptId, businessId: integration.businessId },
-                      include: { client: true, barber: true }
+                      where: { id: pendingCancelApptId, ...tenantApptScope },
+                      include: { client: true, barber: true, service: true, business: true }
                     })
 
                     if (apptToCancel) {
@@ -517,12 +561,34 @@ export async function POST(request: Request) {
                           data: { status: 'CANCELLED' }
                         })
 
-                        await WhatsAppService.sendDirectMessage({
+                        try {
+                          const { dispatchAppointmentNotification } = await import('@/lib/push-dispatcher')
+                          await dispatchAppointmentNotification({
+                            eventType: 'APPOINTMENT_CANCELLED',
+                            appointmentId: apptToCancel.id,
+                            businessId: apptToCancel.businessId,
+                            barberId: apptToCancel.barberId,
+                            clientName: apptToCancel.client?.name,
+                            serviceName: apptToCancel.service?.name
+                          })
+                        } catch {
+                          // Sin suscripciones push activas
+                        }
+
+                        const branchBookingUrl = getPublicPageUrl(apptToCancel.business?.slug || integration.business.slug)
+                        await WhatsAppService.sendInteractiveMessage({
                           businessId: integration.businessId,
                           to: cleanFrom,
-                          text: `❌ Tu cita con *${apptToCancel.barber?.name || 'tu barbero'}* ha sido cancelada exitosamente. Si deseas volver a agendar en el futuro, puedes hacerlo cuando desees en:\n${bookingUrl}`,
                           appointmentId: apptToCancel.id,
-                          tag: 'BUTTON_CANCEL_CONFIRMED'
+                          tag: 'BUTTON_CANCEL_CONFIRMED',
+                          interactive: {
+                            type: 'button',
+                            bodyText: `❌ Tu cita (${apptToCancel.reservationCode}) con *${apptToCancel.barber?.name || 'tu barbero'}* ha sido cancelada exitosamente.\n\n🔗 Si deseas agendar en otro momento:\n${branchBookingUrl}`,
+                            buttons: [
+                              { id: 'MENU_BOOK', title: '📅 Nueva reserva' },
+                              { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' }
+                            ]
+                          }
                         })
                       }
                     }
@@ -536,7 +602,12 @@ export async function POST(request: Request) {
                       })
                     }
                     continue
-                  } else if (upperText === 'NO' || upperText === 'CANCELAR NO' || upperText === 'MANTENER') {
+                  } else if (
+                    buttonPayload === `ABORT_CANCEL_${pendingCancelApptId}` ||
+                    upperText === 'NO' ||
+                    upperText === 'CANCELAR NO' ||
+                    upperText === 'MANTENER'
+                  ) {
                     const { pendingCancelAppointmentId: _, ...restMeta } = convMetadata
                     if (conversationRecord) {
                       await prisma.whatsAppConversation.update({
@@ -545,11 +616,18 @@ export async function POST(request: Request) {
                       })
                     }
 
-                    await WhatsAppService.sendDirectMessage({
+                    await WhatsAppService.sendInteractiveMessage({
                       businessId: integration.businessId,
                       to: cleanFrom,
-                      text: `✅ Entendido. Tu cita se mantiene programada sin cambios. ¡Te esperamos puntualmente en *${integration.business.name}*!`,
-                      tag: 'CANCEL_ABORTED'
+                      tag: 'CANCEL_ABORTED',
+                      interactive: {
+                        type: 'button',
+                        bodyText: `✅ Entendido. Tu cita se mantiene programada sin cambios. ¡Te esperamos puntualmente en *${integration.business.name}*!`,
+                        buttons: [
+                          { id: 'MENU_MY_APPTS', title: '📋 Mis citas' },
+                          { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' }
+                        ]
+                      }
                     })
                     continue
                   }
@@ -590,13 +668,13 @@ export async function POST(request: Request) {
                     continue
                   }
 
-                  // A) Botón: "Sí, asistiré"
-                  if (buttonPayload.startsWith('CONFIRM_')) {
+                  // A) Botón de plantilla: "Sí, asistiré"
+                  if (buttonPayload.startsWith('CONFIRM_') && !buttonPayload.startsWith('CONFIRM_CANCEL_')) {
                     const appointmentId = buttonPayload.replace('CONFIRM_', '').trim()
                     const appt = await prisma.appointment.findFirst({
                       where: {
                         id: appointmentId,
-                        businessId: integration.businessId
+                        ...tenantApptScope
                       },
                       include: { client: true, barber: true, service: true, business: true }
                     })
@@ -622,12 +700,19 @@ export async function POST(request: Request) {
                           tag: 'BUTTON_CONFIRM_EXPIRED_DATE'
                         })
                       } else if (appt.status === 'CANCELLED') {
-                        await WhatsAppService.sendDirectMessage({
+                        await WhatsAppService.sendInteractiveMessage({
                           businessId: integration.businessId,
                           to: cleanFrom,
-                          text: `ℹ️ Esta cita fue cancelada previamente y no puede ser confirmada. Si deseas agendar un nuevo horario, ingresa aquí:\n${bookingUrl}`,
                           appointmentId: appt.id,
-                          tag: 'BUTTON_CONFIRM_ALREADY_CANCELLED'
+                          tag: 'BUTTON_CONFIRM_ALREADY_CANCELLED',
+                          interactive: {
+                            type: 'button',
+                            bodyText: `ℹ️ Esta cita fue cancelada previamente y no puede ser confirmada.\n\n🔗 Agenda web:\n${bookingUrl}`,
+                            buttons: [
+                              { id: 'MENU_BOOK', title: '📅 Nueva reserva' },
+                              { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' }
+                            ]
+                          }
                         })
                       } else if (appt.clientConfirmedAttendance) {
                         await WhatsAppService.sendDirectMessage({
@@ -649,46 +734,74 @@ export async function POST(request: Request) {
                         })
 
                         const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(new Date(appt.date))
-                        await WhatsAppService.sendDirectMessage({
+                        await WhatsAppService.sendInteractiveMessage({
                           businessId: integration.businessId,
                           to: cleanFrom,
-                          text: `✅ ¡Excelente, *${appt.client?.name || 'Cliente'}*! Tu asistencia a la cita del *${formattedDate}* a las *${formattedTime}* con *${appt.barber?.name || 'tu barbero'}* ha sido confirmada con éxito. 💈✂️\n\n¡Te esperamos puntualmente en *${integration.business.name}*!`,
                           appointmentId: appt.id,
-                          tag: 'BUTTON_CONFIRM_ATTENDANCE'
+                          tag: 'BUTTON_CONFIRM_ATTENDANCE',
+                          interactive: {
+                            type: 'button',
+                            bodyText: `✅ ¡Excelente, *${appt.client?.name || 'Cliente'}*! Tu asistencia a la cita del *${formattedDate}* a las *${formattedTime}* con *${appt.barber?.name || 'tu barbero'}* ha sido confirmada con éxito. 💈✂️\n\n¡Te esperamos puntualmente en *${appt.business?.name || integration.business.name}*!`,
+                            buttons: [
+                              { id: 'MENU_MY_APPTS', title: '📋 Mis citas' },
+                              { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' }
+                            ]
+                          }
                         })
                       }
                     }
                     continue
                   }
 
-                  // B) Botón: "Reprogramar cita"
+                  // B) Botón de plantilla: "Reprogramar cita" -> Inicia flujo interactivo de nueva fecha/hora
                   if (buttonPayload.startsWith('RESCHEDULE_')) {
                     const appointmentId = buttonPayload.replace('RESCHEDULE_', '').trim()
                     const appt = await prisma.appointment.findFirst({
-                      where: { id: appointmentId, businessId: integration.businessId }
+                      where: { id: appointmentId, ...tenantApptScope },
+                      include: { business: true }
                     })
 
                     if (appt && appt.status === 'CANCELLED') {
-                      await WhatsAppService.sendDirectMessage({
+                      await WhatsAppService.sendInteractiveMessage({
                         businessId: integration.businessId,
                         to: cleanFrom,
-                        text: `ℹ️ Esta cita se encuentra cancelada. Si deseas agendar un nuevo horario en nuestra agenda digital, ingresa aquí:\n${bookingUrl}`,
                         appointmentId,
-                        tag: 'RESCHEDULE_ON_CANCELLED'
+                        tag: 'RESCHEDULE_ON_CANCELLED',
+                        interactive: {
+                          type: 'button',
+                          bodyText: `ℹ️ Esta cita se encuentra cancelada. Puedes agendar un nuevo horario aquí mismo o en nuestra web:\n${bookingUrl}`,
+                          buttons: [
+                            { id: 'MENU_BOOK', title: '📅 Nueva reserva' },
+                            { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' }
+                          ]
+                        }
                       })
                     } else if (appt && appt.status === 'COMPLETED') {
-                      await WhatsAppService.sendDirectMessage({
+                      await WhatsAppService.sendInteractiveMessage({
                         businessId: integration.businessId,
                         to: cleanFrom,
-                        text: `ℹ️ Esta cita ya fue completada. Si deseas agendar tu próximo servicio, ingresa aquí:\n${bookingUrl}`,
                         appointmentId,
-                        tag: 'RESCHEDULE_ON_COMPLETED'
+                        tag: 'RESCHEDULE_ON_COMPLETED',
+                        interactive: {
+                          type: 'button',
+                          bodyText: `ℹ️ Esta cita ya fue completada. ¿Deseas agendar tu próximo servicio?\n🔗 ${bookingUrl}`,
+                          buttons: [
+                            { id: 'MENU_BOOK', title: '📅 Nueva reserva' },
+                            { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' }
+                          ]
+                        }
+                      })
+                    } else if (appt && allowedByPlan && integration.botEnabled) {
+                      await WhatsAppConversationEngine.startInteractiveReschedule({
+                        businessId: integration.businessId,
+                        customerPhone: cleanFrom,
+                        appointmentId: appt.id
                       })
                     } else {
                       await WhatsAppService.sendDirectMessage({
                         businessId: integration.businessId,
                         to: cleanFrom,
-                        text: `🔄 Con gusto te ayudamos a reprogramar tu cita. Puedes elegir tu nuevo horario directamente en nuestra agenda digital:\n${bookingUrl}\n\nO indícanos qué fecha y hora prefieres para verificar disponibilidad.`,
+                        text: `🔄 Con gusto te ayudamos a reprogramar tu cita. Elige tu nuevo horario directamente en nuestra agenda digital:\n${bookingUrl}`,
                         appointmentId,
                         tag: 'BUTTON_RESCHEDULE_REQUEST'
                       })
@@ -696,15 +809,15 @@ export async function POST(request: Request) {
                     continue
                   }
 
-                  // C) Botón: "Cancelar cita" -> Requiere confirmación adicional obligatoria
+                  // C) Botón de plantilla: "Cancelar cita" -> Confirmación obligatoria en 2 pasos con botones nativos
                   if (buttonPayload.startsWith('CANCEL_')) {
                     const appointmentId = buttonPayload.replace('CANCEL_', '').trim()
                     const appt = await prisma.appointment.findFirst({
                       where: {
                         id: appointmentId,
-                        businessId: integration.businessId
+                        ...tenantApptScope
                       },
-                      include: { client: true, barber: true }
+                      include: { client: true, barber: true, business: true }
                     })
 
                     if (appt) {
@@ -736,7 +849,6 @@ export async function POST(request: Request) {
                           tag: 'CANCEL_REJECTED_EXPIRED'
                         })
                       } else {
-                        // Guardar en la conversación el id de la cita pendiente por confirmar cancelación
                         await prisma.whatsAppConversation.upsert({
                           where: {
                             businessId_customerPhone: {
@@ -758,12 +870,20 @@ export async function POST(request: Request) {
                         })
 
                         const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(new Date(appt.date))
-                        await WhatsAppService.sendDirectMessage({
+                        await WhatsAppService.sendInteractiveMessage({
                           businessId: integration.businessId,
                           to: cleanFrom,
-                          text: `⚠️ *Confirmación requerida para cancelar tu cita*\n\n¿Estás seguro de que deseas cancelar tu cita en *${integration.business.name}* para el *${formattedDate}* a las *${formattedTime}* con *${appt.barber?.name || 'tu barbero'}*?\n\n👉 Para confirmar la cancelación definitiva, responde con: *CONFIRMAR CANCELAR*\n👉 Para mantener tu cita intacta, responde con: *NO*`,
                           appointmentId: appt.id,
-                          tag: 'BUTTON_CANCEL_CONFIRMATION_PROMPT'
+                          tag: 'BUTTON_CANCEL_CONFIRMATION_PROMPT',
+                          interactive: {
+                            type: 'button',
+                            headerText: 'Confirmar cancelación',
+                            bodyText: `⚠️ *¿Deseas cancelar tu cita en ${appt.business?.name || integration.business.name}?*\n\n📅 *Fecha:* ${formattedDate}\n⏰ *Hora:* ${formattedTime}\n💈 *Barbero:* ${appt.barber?.name || 'Tu barbero'}\n🔖 *Código:* ${appt.reservationCode}`,
+                            buttons: [
+                              { id: `CONFIRM_CANCEL_${appt.id}`, title: '✅ Sí, cancelar' },
+                              { id: `ABORT_CANCEL_${appt.id}`, title: '↩️ No, mantener' }
+                            ]
+                          }
                         })
                       }
                     }
@@ -771,12 +891,16 @@ export async function POST(request: Request) {
                   }
                 }
 
-                // 5. Procesar mensaje con el ConversationEngine si está habilitado por plan
-                if (cleanFrom && messageText && allowedByPlan) {
+                // 5. Procesar mensaje o respuesta interactiva con el ConversationEngine si está habilitado por plan
+                if (cleanFrom && (messageText || interactiveId) && allowedByPlan) {
                   try {
                     await WhatsAppConversationEngine.handleMessage({
                       from: cleanFrom,
                       text: messageText,
+                      interactiveType,
+                      interactiveId: interactiveId || undefined,
+                      interactiveTitle: interactiveTitle || undefined,
+                      interactiveDescription: interactiveDescription || undefined,
                       businessId: integration.businessId,
                       messageId,
                       senderName

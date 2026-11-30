@@ -1595,31 +1595,42 @@ export default function WhatsAppIntegrationSettings() {
                     Responde de inmediato al primer saludo del cliente con las opciones de servicios, precios y enlaces directos de reserva.
                   </p>
 
-                  {/* Vista Previa WhatsApp Bubble */}
+                  {/* Vista Previa WhatsApp Bubble con Botones Nativos */}
                   <div className="rounded-2xl bg-[#0b141a] p-3.5 border border-zinc-800/80 shadow-md">
                     <div className="flex items-center gap-2 pb-2 mb-2 border-b border-zinc-800 text-[10px] text-zinc-400">
                       <div className="w-2 h-2 rounded-full bg-emerald-500" />
-                      <span className="font-bold text-zinc-200">Vista Previa al Cliente</span>
+                      <span className="font-bold text-zinc-200">Vista Previa Interactiva Nativa</span>
                     </div>
 
-                    <div className="bg-[#005c4b] text-white p-3 rounded-2xl rounded-tr-none text-[11px] leading-relaxed shadow font-sans">
-                      <p className="font-bold">¡Hola! Bienvenido a {data.businessName || 'tu Barbería'} 💈</p>
-                      <p className="mt-1.5 opacity-90">¿En qué te podemos ayudar hoy?</p>
-                      <p className="mt-1 font-medium">1️⃣ 📅 Reservar cita</p>
-                      <p>2️⃣ 📋 Mis citas (Consultar / Reprogramar)</p>
-                      <p>3️⃣ 👤 Hablar con un asesor</p>
-                      <p className="mt-1.5 opacity-80 text-[10px]">📲 Agenda en segundos: sas-barbery.vercel.app/b/{data.businessSlug || 'tu-barberia'}</p>
-                      <div className="flex items-center justify-end gap-1 mt-1 text-[9px] text-emerald-200/80">
-                        <span>10:42 AM</span>
-                        <CheckCheck size={12} className="text-[#53bdeb]" />
+                    <div className="space-y-1">
+                      <div className="bg-[#202c33] text-white p-3 rounded-2xl rounded-tl-none text-[11px] leading-relaxed shadow font-sans">
+                        <p className="font-bold text-zinc-100">{data.businessName || 'Tu Barbería'}</p>
+                        <p className="mt-1 opacity-95">💈 ¡Hola! Bienvenido a <strong>{data.businessName || 'tu Barbería'}</strong></p>
+                        <p className="mt-1.5 opacity-90">Selecciona cómo deseas continuar o agenda directamente en nuestra web:</p>
+                        <p className="mt-1 text-[#53bdeb] break-all text-[10px]">🔗 sas-barbery.vercel.app/b/{data.businessSlug || 'tu-barberia'}</p>
+                        <div className="flex items-center justify-between mt-1.5 text-[9px] text-zinc-400">
+                          <span>Toca un botón para continuar</span>
+                          <span>10:42 AM</span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-1 pt-0.5">
+                        <div className="bg-[#202c33] text-[#00a884] text-center py-1.5 px-2 rounded-xl text-[11px] font-bold border border-zinc-800/80">
+                          📅 Reservar cita
+                        </div>
+                        <div className="bg-[#202c33] text-[#00a884] text-center py-1.5 px-2 rounded-xl text-[11px] font-bold border border-zinc-800/80">
+                          📋 Mis citas
+                        </div>
+                        <div className="bg-[#202c33] text-[#00a884] text-center py-1.5 px-2 rounded-xl text-[11px] font-bold border border-zinc-800/80">
+                          👤 Con un asesor
+                        </div>
                       </div>
                     </div>
                   </div>
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-zinc-200/60 dark:border-zinc-800/80 flex items-center justify-between text-[11px]">
-                  <span className="text-zinc-400 font-medium">Variables dinámicas:</span>
-                  <span className="font-bold text-emerald-500">Preprogramadas</span>
+                  <span className="text-zinc-400 font-medium">Componentes nativos:</span>
+                  <span className="font-bold text-emerald-500">Botones + Listas Paginadas</span>
                 </div>
               </div>
 

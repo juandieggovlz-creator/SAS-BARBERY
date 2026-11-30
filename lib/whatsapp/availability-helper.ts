@@ -24,6 +24,7 @@ export class WhatsAppAvailabilityHelper {
     dateStr: string
     slotIntervalMinutes?: number
     customDurationMinutes?: number
+    excludeAppointmentId?: string | null
   }): Promise<AvailableSlot[]> {
     return getAvailableSlots(params)
   }

@@ -1,8 +1,14 @@
 import { getPublicPageUrl } from '@/lib/url'
+import { Prisma } from '@prisma/client'
 import { prisma } from '../prisma'
 import { WhatsAppAvailabilityHelper } from './availability-helper'
 import { WhatsAppService } from './whatsapp-service'
-import { randomBytes } from 'crypto'
+import {
+  WhatsAppInteractiveListRow,
+  WhatsAppInteractiveListSection,
+  WhatsAppInteractiveMessageSpec,
+} from './types'
+import { parseSchedule } from '@/lib/schedule'
 import {
   BookingEngineError,
   createCentralizedBooking,
@@ -20,27 +26,337 @@ export interface IncomingMessageContext {
   from: string // Teléfono del cliente
   text: string
   businessId: string
+  interactiveType?: 'button_reply' | 'list_reply' | 'template_button' | null
+  interactiveId?: string
+  interactiveTitle?: string
+  interactiveDescription?: string
   messageId?: string
   senderName?: string
 }
 
-function generateReservationCode(): string {
-  const dateStr = new Date().toISOString().split('T')[0].replace(/-/g, '')
-  const hex = randomBytes(3).toString('hex').toUpperCase()
-  return `WAPP-${dateStr}-${hex}`
+export interface ConversationSessionMeta {
+  // Contexto multisede
+  selectedBranchId?: string | null
+  branchName?: string | null
+  branchSelectionPending?: boolean
+  branchPage?: number
+  branchMap?: Record<string, string>
+
+  // Carrito persistente de múltiples servicios
+  selectedServiceIds?: string[]
+  browsingAdditionalServices?: boolean
+  servicePage?: number
+  services?: Record<string, string>
+
+  // Selección de barbero
+  barberStepShown?: boolean
+  barberPage?: number
+  barbers?: Record<string, string>
+
+  // Selección de fecha (listas + fecha personalizada)
+  dateOffsetDays?: number
+  awaitingCustomDate?: boolean
+  dates?: Record<string, string>
+
+  // Selección de horario paginado
+  slotPage?: number
+  slots?: Record<string, { timeStr: string; barberId: string; displayTime: string }>
+  confirmedSlot?: { timeStr: string; barberId: string; displayTime: string }
+
+  // Edición sin pérdida de progreso desde el resumen
+  editingStepMenuOpen?: boolean
+
+  // Gestión de citas activas y confirmación de cancelación
+  apptPage?: number
+  appointments?: Record<string, string>
+  pendingCancelConfirmation?: boolean
+  pendingCancelAppointmentId?: string
+}
+
+const SPANISH_MONTHS: Record<string, number> = {
+  enero: 1,
+  ene: 1,
+  febrero: 2,
+  feb: 2,
+  marzo: 3,
+  mar: 3,
+  abril: 4,
+  abr: 4,
+  mayo: 5,
+  may: 5,
+  junio: 6,
+  jun: 6,
+  julio: 7,
+  jul: 7,
+  agosto: 8,
+  ago: 8,
+  septiembre: 9,
+  setiembre: 9,
+  sep: 9,
+  set: 9,
+  octubre: 10,
+  oct: 10,
+  noviembre: 11,
+  nov: 11,
+  diciembre: 12,
+  dic: 12,
+}
+
+const SHORT_WEEKDAYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
+const FULL_WEEKDAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
+const SHORT_MONTHS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
+const FULL_MONTHS = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+]
+
+function pad2(n: number): string {
+  return n.toString().padStart(2, '0')
+}
+
+function formatReadableDateStr(dateStr: string): { shortTitle: string; longLabel: string } {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  if (!y || !m || !d) return { shortTitle: dateStr, longLabel: dateStr }
+
+  const dateObj = new Date(y, m - 1, d, 12, 0, 0)
+  const now = new Date()
+  const todayStr = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`
+  const tmr = new Date(now)
+  tmr.setDate(now.getDate() + 1)
+  const tomorrowStr = `${tmr.getFullYear()}-${pad2(tmr.getMonth() + 1)}-${pad2(tmr.getDate())}`
+
+  const shortDay = SHORT_WEEKDAYS[dateObj.getDay()]
+  const fullDay = FULL_WEEKDAYS[dateObj.getDay()]
+  const shortMonth = SHORT_MONTHS[dateObj.getMonth()]
+  const fullMonth = FULL_MONTHS[dateObj.getMonth()]
+
+  let shortTitle = `${shortDay} ${d} de ${shortMonth}`
+  if (dateStr === todayStr) {
+    shortTitle = `Hoy · ${shortDay} ${d} ${shortMonth}`
+  } else if (dateStr === tomorrowStr) {
+    shortTitle = `Mañana · ${shortDay} ${d} ${shortMonth}`
+  }
+
+  const longLabel = `${fullDay} ${d} de ${fullMonth} de ${y}`
+  return { shortTitle, longLabel }
+}
+
+/**
+ * Parsea fechas personalizadas escritas por el cliente:
+ * - YYYY-MM-DD (2026-12-15)
+ * - DD/MM/YYYY o DD-MM-YYYY (15/12/2026)
+ * - DD/MM o DD-MM (15/12)
+ * - Texto natural ("15 de diciembre", "hoy", "mañana", "pasado mañana")
+ */
+export function parseFlexibleCustomDate(input: string, referenceNow = new Date()): string | null {
+  const clean = (input || '').trim().toLowerCase()
+  if (!clean) return null
+
+  const today = new Date(referenceNow.getFullYear(), referenceNow.getMonth(), referenceNow.getDate())
+
+  if (clean === 'hoy') {
+    return `${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}`
+  }
+  if (clean === 'mañana' || clean === 'manana') {
+    const d = new Date(today)
+    d.setDate(today.getDate() + 1)
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+  }
+  if (clean === 'pasado mañana' || clean === 'pasado manana') {
+    const d = new Date(today)
+    d.setDate(today.getDate() + 2)
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+  }
+
+  // YYYY-MM-DD
+  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/)
+  if (isoMatch) {
+    const year = Number(isoMatch[1])
+    const month = Number(isoMatch[2])
+    const day = Number(isoMatch[3])
+    const candidate = new Date(year, month - 1, day)
+    if (
+      candidate.getFullYear() === year &&
+      candidate.getMonth() === month - 1 &&
+      candidate.getDate() === day
+    ) {
+      return `${year}-${pad2(month)}-${pad2(day)}`
+    }
+    return null
+  }
+
+  // DD/MM/YYYY o DD-MM-YYYY (o año de 2 dígitos)
+  const dmyMatch = clean.match(/^(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2,4}))?$/)
+  if (dmyMatch) {
+    const day = Number(dmyMatch[1])
+    const month = Number(dmyMatch[2])
+    let year = dmyMatch[3] ? Number(dmyMatch[3]) : today.getFullYear()
+    if (year < 100) year += 2000
+
+    let candidate = new Date(year, month - 1, day)
+    if (
+      candidate.getFullYear() !== year ||
+      candidate.getMonth() !== month - 1 ||
+      candidate.getDate() !== day
+    ) {
+      return null
+    }
+    // Si no especificó año y esa fecha ya pasó este año, asumir el próximo año
+    if (!dmyMatch[3] && candidate.getTime() < today.getTime()) {
+      year += 1
+      candidate = new Date(year, month - 1, day)
+    }
+    return `${year}-${pad2(month)}-${pad2(day)}`
+  }
+
+  // "15 de diciembre" o "15 dic 2026"
+  const textMatch = clean.match(/(\d{1,2})\s*(?:de\s+)?([a-záéíóú]+)(?:\s*(?:de\s+|del\s+)?(\d{4}))?/)
+  if (textMatch) {
+    const day = Number(textMatch[1])
+    const monthKey = textMatch[2].normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    const month = SPANISH_MONTHS[monthKey]
+    if (month) {
+      let year = textMatch[3] ? Number(textMatch[3]) : today.getFullYear()
+      let candidate = new Date(year, month - 1, day)
+      if (
+        candidate.getFullYear() === year &&
+        candidate.getMonth() === month - 1 &&
+        candidate.getDate() === day
+      ) {
+        if (!textMatch[3] && candidate.getTime() < today.getTime()) {
+          year += 1
+          candidate = new Date(year, month - 1, day)
+        }
+        return `${year}-${pad2(month)}-${pad2(day)}`
+      }
+    }
+  }
+
+  return null
+}
+
+function buildBookingWebUrl(slug: string, reservationCode?: string | null): string {
+  const base = getPublicPageUrl(slug)
+  if (reservationCode) {
+    return `${base}?reserva=${encodeURIComponent(reservationCode)}`
+  }
+  return base
 }
 
 export class WhatsAppConversationEngine {
   /**
-   * Procesa cualquier mensaje entrante de forma segura y guiada por estados
+   * Inicia directamente el flujo interactivo de reprogramación cuando el cliente
+   * presiona el botón nativo "Reprogramar cita" de una plantilla oficial de recordatorio.
    */
-  static async handleMessage(ctx: IncomingMessageContext): Promise<{ handled: boolean; replyText?: string }> {
+  static async startInteractiveReschedule({
+    businessId,
+    customerPhone,
+    appointmentId,
+  }: {
+    businessId: string
+    customerPhone: string
+    appointmentId: string
+  }): Promise<{ handled: boolean }> {
+    const cleanPhone = customerPhone.replace(/\D/g, '')
+    const appt = await prisma.appointment.findFirst({
+      where: { id: appointmentId },
+      include: {
+        service: true,
+        barber: true,
+        business: { select: { id: true, name: true, slug: true } },
+      },
+    })
+
+    if (!appt) return { handled: false }
+
+    const financials = resolveAppointmentFinancials(appt)
+    const serviceIds =
+      financials.meta.services && financials.meta.services.length > 0
+        ? financials.meta.services.map((s) => s.id)
+        : [appt.serviceId]
+
+    const conv = await prisma.whatsAppConversation.upsert({
+      where: {
+        businessId_customerPhone: {
+          businessId,
+          customerPhone: cleanPhone,
+        },
+      },
+      update: {
+        isBotActive: true,
+        isHumanAgent: false,
+        state: 'SELECTING_DATE',
+        selectedAppointmentId: appt.id,
+        selectedServiceId: serviceIds[0],
+        selectedBarberId: appt.barberId,
+        selectedDate: null,
+        selectedTime: null,
+        lastActivityAt: new Date(),
+        metadata: {
+          selectedBranchId: appt.businessId,
+          branchName: appt.business.name,
+          selectedServiceIds: serviceIds,
+          dateOffsetDays: 0,
+        },
+      },
+      create: {
+        businessId,
+        customerPhone: cleanPhone,
+        isBotActive: true,
+        isHumanAgent: false,
+        state: 'SELECTING_DATE',
+        selectedAppointmentId: appt.id,
+        selectedServiceId: serviceIds[0],
+        selectedBarberId: appt.barberId,
+        metadata: {
+          selectedBranchId: appt.businessId,
+          branchName: appt.business.name,
+          selectedServiceIds: serviceIds,
+          dateOffsetDays: 0,
+        },
+      },
+    })
+
+    await this.promptDateSelection({
+      integrationBusinessId: businessId,
+      targetBusinessId: appt.businessId,
+      targetBranchName: appt.business.name,
+      targetBranchSlug: appt.business.slug,
+      customerPhone: cleanPhone,
+      convId: conv.id,
+      serviceIds,
+      barberId: appt.barberId,
+      offsetDays: 0,
+      prefixNotice: `🔄 *Reprogramar cita (${appt.reservationCode})*\nConservamos tus servicios (*${financials.serviceNamesJoined || appt.service.name}*) y tu barbero (*${appt.barber.name}*).`,
+    })
+
+    return { handled: true }
+  }
+
+  /**
+   * Procesa cualquier mensaje entrante (botones interactivos, listas interactivas o texto/números)
+   * conservando el progreso conversacional en todo momento.
+   */
+  static async handleMessage(
+    ctx: IncomingMessageContext
+  ): Promise<{ handled: boolean; replyText?: string; interactiveSent?: WhatsAppInteractiveMessageSpec }> {
     const { from, businessId, messageId } = ctx
     const cleanFrom = from.replace(/\D/g, '')
-    const rawText = (ctx.text || '').trim()
+    const actionId = (ctx.interactiveId || '').trim()
+    const rawText = (ctx.text || ctx.interactiveTitle || '').trim()
     const lowerText = rawText.toLowerCase()
 
-    // 1. Obtener la integración y verificar si la atención automática está activa
+    // 1. Obtener la integración y sedes activas del negocio
     const integration = await prisma.whatsAppIntegration.findUnique({
       where: { businessId },
       include: {
@@ -73,52 +389,51 @@ export class WhatsAppConversationEngine {
                     depositPercentage: true,
                     depositFixedAmount: true,
                     depositInstructions: true,
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     })
 
     if (!integration || !integration.isEnabled || !integration.botEnabled) {
       return { handled: false }
     }
 
-    // Determinar qué sedes atiende este número (Soporte completo Modalidades A, B y C):
-    // Sedes de la misma empresa que NO tengan una integración propia activa con otro número
     const otherIntegrations = integration.business.companyId
       ? await prisma.whatsAppIntegration.findMany({
           where: {
             business: { companyId: integration.business.companyId },
             isEnabled: true,
-            id: { not: integration.id }
+            id: { not: integration.id },
           },
-          select: { businessId: true, metaPhoneNumberId: true }
+          select: { businessId: true, metaPhoneNumberId: true },
         })
       : []
 
     const exclusiveOtherBranchIds = new Set(
       otherIntegrations
-        .filter(o => o.metaPhoneNumberId && o.metaPhoneNumberId !== integration.metaPhoneNumberId)
-        .map(o => o.businessId)
+        .filter((o) => o.metaPhoneNumberId && o.metaPhoneNumberId !== integration.metaPhoneNumberId)
+        .map((o) => o.businessId)
     )
 
     const companyBranches = integration.business.company?.branches || [integration.business]
     const servedBranches = companyBranches.filter(
-      b => b.id === integration.businessId || !exclusiveOtherBranchIds.has(b.id)
+      (b) => b.id === integration.businessId || !exclusiveOtherBranchIds.has(b.id)
     )
     const hasMultipleBranches = servedBranches.length > 1
+    const displayBrandName = integration.business.company?.name || integration.business.name
 
-    // 2. Obtener o crear la sesión de conversación persistente
+    // 2. Obtener o crear sesión persistente
     let conv = await prisma.whatsAppConversation.findUnique({
       where: {
         businessId_customerPhone: {
           businessId,
-          customerPhone: cleanFrom
-        }
-      }
+          customerPhone: cleanFrom,
+        },
+      },
     })
 
     if (!conv) {
@@ -129,173 +444,77 @@ export class WhatsAppConversationEngine {
           state: 'IDLE',
           isBotActive: true,
           isHumanAgent: false,
-          lastActivityAt: new Date()
-        }
+          lastActivityAt: new Date(),
+        },
       })
     }
 
-    // Metadata y contexto de sede seleccionada
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const currentMeta = (conv.metadata as Record<string, any>) || {}
-    let selectedBranchId: string | null = (currentMeta.selectedBranchId as string) || (!hasMultipleBranches ? servedBranches[0]?.id : null)
-    let selectedBranch = servedBranches.find(b => b.id === selectedBranchId) || (servedBranches.length === 1 ? servedBranches[0] : null)
-    const targetBusinessId = selectedBranchId || businessId
-    const targetBranch = selectedBranch || integration.business
-
-    // Deduplicación contra reintentos rápidos de webhooks
+    // Deduplicación de webhooks
     if (messageId && conv.lastMessageId === messageId) {
       return { handled: true }
     }
 
-    // Actualizar timestamp y messageId
     await prisma.whatsAppConversation.update({
       where: { id: conv.id },
       data: {
         lastMessageId: messageId || undefined,
-        lastActivityAt: new Date()
-      }
+        lastActivityAt: new Date(),
+      },
     })
 
-    // ── GESTIÓN DE SELECCIÓN DE SEDE PENDIENTE (Modalidad A y C) ──
-    if (currentMeta.branchSelectionPending && currentMeta.branchMap) {
-      if (rawText === '0') {
-        await prisma.whatsAppConversation.update({
-          where: { id: conv.id },
-          data: {
-            metadata: {
-              ...currentMeta,
-              branchSelectionPending: false
-            }
-          }
-        })
-        const reply = await this.renderMainMenu(
-          integration.business.company?.name || integration.business.name,
-          integration.bookingEnabled,
-          selectedBranch?.name,
-          hasMultipleBranches
-        )
-        await this.sendReply(businessId, cleanFrom, reply)
-        return { handled: true, replyText: reply }
+    const currentMeta: ConversationSessionMeta =
+      ((conv.metadata as Record<string, unknown>) as ConversationSessionMeta) || {}
+
+    let selectedBranchId: string | null =
+      currentMeta.selectedBranchId || (!hasMultipleBranches ? servedBranches[0]?.id : null)
+    let selectedBranch =
+      servedBranches.find((b) => b.id === selectedBranchId) ||
+      (servedBranches.length === 1 ? servedBranches[0] : null)
+    let targetBusinessId = selectedBranchId || businessId
+    let targetBranch = selectedBranch || integration.business
+
+    // Helper para obtener la lista persistente de servicios seleccionados
+    const getSelectedServiceIds = (): string[] => {
+      if (Array.isArray(currentMeta.selectedServiceIds) && currentMeta.selectedServiceIds.length > 0) {
+        return currentMeta.selectedServiceIds
       }
-
-      const chosenBranchId = currentMeta.branchMap[rawText]
-      if (chosenBranchId) {
-        const chosen = servedBranches.find(b => b.id === chosenBranchId)
-        selectedBranchId = chosenBranchId
-        selectedBranch = chosen || null
-
-        await prisma.whatsAppConversation.update({
-          where: { id: conv.id },
-          data: {
-            state: 'MAIN_MENU',
-            metadata: {
-              ...currentMeta,
-              branchSelectionPending: false,
-              selectedBranchId: chosenBranchId,
-              branchName: chosen?.name
-            }
-          }
-        })
-
-        const reply = `✅ Has seleccionado la *Sede ${chosen?.name}* 📍\n\n` +
-          await this.renderMainMenu(
-            integration.business.company?.name || integration.business.name,
-            integration.bookingEnabled,
-            chosen?.name,
-            hasMultipleBranches
-          )
-        await this.sendReply(businessId, cleanFrom, reply)
-        return { handled: true, replyText: reply }
-      } else {
-        const reply = `⚠️ Opción de sede no válida. Por favor responde con el número de una de las sedes listadas o *0* para volver.`
-        await this.sendReply(businessId, cleanFrom, reply)
-        return { handled: true, replyText: reply }
+      if (conv?.selectedServiceId) {
+        return [conv.selectedServiceId]
       }
+      return []
     }
 
-    // ── CAMBIO EXPLÍCITO DE SEDE (Modalidad A y C) ──
-    if (
-      hasMultipleBranches &&
-      (lowerText === '4' ||
-       lowerText.includes('cambiar sede') ||
-       lowerText.includes('cambiar sucursal') ||
-       lowerText === 'sedes' ||
-       lowerText === 'sede')
-    ) {
-      const branchMap: Record<string, string> = {}
-      let branchMenu = `🏢 *${integration.business.company?.name || integration.business.name}*\n`
-      branchMenu += `¿En cuál de nuestras sedes deseas gestionar tu cita?\n\n`
-      servedBranches.forEach((b, idx) => {
-        const num = (idx + 1).toString()
-        branchMap[num] = b.id
-        const addr = b.address ? ` — _${b.address}_` : ''
-        branchMenu += `*${num}.* ${b.name}${addr}\n`
-      })
-      branchMenu += `\n*0.* Cancelar y volver al menú\n\n_Escribe el número de la sede:_`
-
-      await prisma.whatsAppConversation.update({
-        where: { id: conv.id },
-        data: {
-          state: 'MAIN_MENU',
-          selectedServiceId: null,
-          selectedBarberId: null,
-          selectedDate: null,
-          selectedTime: null,
-          metadata: {
-            ...currentMeta,
-            branchSelectionPending: true,
-            branchMap
-          }
-        }
-      })
-
-      await this.sendReply(businessId, cleanFrom, branchMenu)
-      return { handled: true, replyText: branchMenu }
-    }
-
-    // 3. Control de "Choque": Si el bot está pausado para esta conversación (isBotActive === false) o asignado a humano
+    // 3. Control de conversación asignada a humano
     if (!conv.isBotActive || conv.isHumanAgent) {
-      // Si el cliente escribe explícitamente "reactivar bot", permitimos reanudar la automatización
-      if (['reactivar bot', 'activar bot'].includes(lowerText)) {
+      if (
+        ['reactivar bot', 'activar bot', 'bot', 'menu', 'menú'].includes(lowerText) ||
+        actionId === 'NAV_MAIN_MENU'
+      ) {
         await prisma.whatsAppConversation.update({
           where: { id: conv.id },
           data: {
             isBotActive: true,
             isHumanAgent: false,
-            state: 'MAIN_MENU'
-          }
+            state: 'MAIN_MENU',
+          },
         })
-        const reply = await this.renderMainMenu(integration.business.name, integration.bookingEnabled)
-        await this.sendReply(businessId, cleanFrom, reply)
-        return { handled: true, replyText: reply }
+        return await this.sendMainMenu({
+          businessId,
+          customerPhone: cleanFrom,
+          businessName: displayBrandName,
+          branchSlug: targetBranch.slug,
+          bookingEnabled: integration.bookingEnabled,
+          branchName: selectedBranch?.name,
+          hasMultipleBranches,
+        })
       }
-
-      // Si isBotActive es false, el bot automatizado NO debe enviar ninguna respuesta automática a los nuevos mensajes
       return { handled: false }
     }
 
-    // 4. Manejo de expiración de sesión (más de 30 minutos sin actividad)
-    const minutesSinceLastActivity = (Date.now() - new Date(conv.lastActivityAt).getTime()) / (1000 * 60)
+    // 4. Expiración suave de sesión tras 30 min de inactividad
+    const minutesSinceLastActivity =
+      (Date.now() - new Date(conv.lastActivityAt).getTime()) / (1000 * 60)
     if (minutesSinceLastActivity > 30 && conv.state !== 'IDLE') {
-      conv = await prisma.whatsAppConversation.update({
-        where: { id: conv.id },
-        data: {
-          state: 'MAIN_MENU',
-          selectedServiceId: null,
-          selectedBarberId: null,
-          selectedDate: null,
-          selectedTime: null,
-          selectedAppointmentId: null,
-          metadata: undefined
-        }
-      })
-      const reply = `⏱️ *Tu sesión anterior ha expirado por inactividad.*\n\n` + await this.renderMainMenu(integration.business.name, integration.bookingEnabled)
-      await this.sendReply(businessId, cleanFrom, reply)
-      return { handled: true, replyText: reply }
-    }
-
-    // 5. Comandos universales de salida o reinicio
-    if (['menu', 'menú', 'volver', 'inicio', 'reiniciar', 'salir'].includes(lowerText)) {
       await prisma.whatsAppConversation.update({
         where: { id: conv.id },
         data: {
@@ -305,371 +524,1077 @@ export class WhatsAppConversationEngine {
           selectedDate: null,
           selectedTime: null,
           selectedAppointmentId: null,
-          metadata: undefined
-        }
+          metadata: selectedBranchId
+            ? { selectedBranchId, branchName: selectedBranch?.name }
+            : undefined,
+        },
       })
-      const reply = await this.renderMainMenu(
-        integration.business.company?.name || integration.business.name,
-        integration.bookingEnabled,
-        selectedBranch?.name,
-        hasMultipleBranches
-      )
-      await this.sendReply(businessId, cleanFrom, reply)
-      return { handled: true, replyText: reply }
+      return await this.sendMainMenu({
+        businessId,
+        customerPhone: cleanFrom,
+        businessName: displayBrandName,
+        branchSlug: targetBranch.slug,
+        bookingEnabled: integration.bookingEnabled,
+        branchName: selectedBranch?.name,
+        hasMultipleBranches,
+        prefixNotice: '⏱️ *Tu sesión anterior expiró por inactividad.*',
+      })
     }
 
-    // 6. Máquina de Estados del Flujo
+    // 5. Comandos globales explícitos de reinicio a Menú Principal (diferenciados de "atrás/volver")
+    if (
+      actionId === 'NAV_MAIN_MENU' ||
+      actionId === 'BOOK_CANCEL' ||
+      ['menu', 'menú', 'inicio', 'reiniciar', 'salir', 'cancelar proceso'].includes(lowerText)
+    ) {
+      const cancelMsg =
+        actionId === 'BOOK_CANCEL' ? '❌ Proceso de reserva cancelado.' : undefined
+      return await this.returnToMainMenu({
+        businessId,
+        customerPhone: cleanFrom,
+        convId: conv.id,
+        businessName: displayBrandName,
+        branchSlug: targetBranch.slug,
+        bookingEnabled: integration.bookingEnabled,
+        prefixMsg: cancelMsg,
+        branchName: selectedBranch?.name,
+        hasMultipleBranches,
+      })
+    }
+
+    // 6. Accesos directos globales interactivos desde cualquier estado si el usuario pulsa botones de menú
+    if (actionId === 'MENU_ADVISOR') {
+      return await this.handleTransferToAdvisor(
+        businessId,
+        cleanFrom,
+        conv.id,
+        targetBranch.slug,
+        integration.advisorMessage,
+        'asesor'
+      )
+    }
+
+    if (actionId === 'MENU_MY_APPTS') {
+      return await this.handleViewAppointments({
+        businessId,
+        customerPhone: cleanFrom,
+        convId: conv.id,
+        branchIds: servedBranches.map((b) => b.id),
+        branchSlug: targetBranch.slug,
+        page: 0,
+      })
+    }
+
+    if (
+      actionId === 'MENU_BRANCHES' ||
+      (hasMultipleBranches &&
+        (lowerText === 'cambiar sede' ||
+          lowerText === 'cambiar sucursal' ||
+          lowerText === 'sedes' ||
+          (conv.state === 'MAIN_MENU' && rawText === '4')))
+    ) {
+      return await this.promptBranchSelection({
+        businessId,
+        customerPhone: cleanFrom,
+        convId: conv.id,
+        companyName: displayBrandName,
+        servedBranches,
+        currentMeta,
+        page: 0,
+      })
+    }
+
+    // ── SELECCIÓN DE SEDE PENDIENTE ──
+    if (
+      currentMeta.branchSelectionPending ||
+      actionId.startsWith('BRANCH_SEL:') ||
+      actionId.startsWith('BRANCH_PAGE:')
+    ) {
+      if (actionId.startsWith('BRANCH_PAGE:')) {
+        const nextPage = Math.max(0, Number(actionId.replace('BRANCH_PAGE:', '')) || 0)
+        return await this.promptBranchSelection({
+          businessId,
+          customerPhone: cleanFrom,
+          convId: conv.id,
+          companyName: displayBrandName,
+          servedBranches,
+          currentMeta,
+          page: nextPage,
+        })
+      }
+
+      if (rawText === '0' || ['atras', 'atrás', 'volver'].includes(lowerText)) {
+        await prisma.whatsAppConversation.update({
+          where: { id: conv.id },
+          data: {
+            metadata: {
+              ...currentMeta,
+              branchSelectionPending: false,
+            } as Prisma.InputJsonValue,
+          },
+        })
+        return await this.sendMainMenu({
+          businessId,
+          customerPhone: cleanFrom,
+          businessName: displayBrandName,
+          branchSlug: targetBranch.slug,
+          bookingEnabled: integration.bookingEnabled,
+          branchName: selectedBranch?.name,
+          hasMultipleBranches,
+        })
+      }
+
+      const chosenBranchId = actionId.startsWith('BRANCH_SEL:')
+        ? actionId.replace('BRANCH_SEL:', '').trim()
+        : currentMeta.branchMap?.[rawText]
+
+      const chosen = chosenBranchId ? servedBranches.find((b) => b.id === chosenBranchId) : null
+      if (chosen) {
+        selectedBranchId = chosen.id
+        selectedBranch = chosen
+        targetBusinessId = chosen.id
+        targetBranch = chosen
+
+        // Si el usuario estaba intentando reservar, llevarlo directo a Servicios de esa sede
+        const nextMeta: ConversationSessionMeta = {
+          selectedBranchId: chosen.id,
+          branchName: chosen.name,
+          branchSelectionPending: false,
+        }
+
+        await prisma.whatsAppConversation.update({
+          where: { id: conv.id },
+          data: {
+            state: 'MAIN_MENU',
+            selectedServiceId: null,
+            selectedBarberId: null,
+            selectedDate: null,
+            selectedTime: null,
+            metadata: nextMeta as Prisma.InputJsonValue,
+          },
+        })
+
+        return await this.sendMainMenu({
+          businessId,
+          customerPhone: cleanFrom,
+          businessName: displayBrandName,
+          branchSlug: chosen.slug,
+          bookingEnabled: integration.bookingEnabled,
+          branchName: chosen.name,
+          hasMultipleBranches,
+          prefixNotice: `📍 *Sede seleccionada:* ${chosen.name}${chosen.address ? `\n_${chosen.address}_` : ''}`,
+        })
+      }
+
+      return await this.promptBranchSelection({
+        businessId,
+        customerPhone: cleanFrom,
+        convId: conv.id,
+        companyName: displayBrandName,
+        servedBranches,
+        currentMeta,
+        page: currentMeta.branchPage || 0,
+        prefixNotice: '⚠️ Selecciona una de nuestras sedes en la lista interactiva:',
+      })
+    }
+
+    // ── NAVEGACIÓN GLOBAL HACIA ATRÁS SIN PERDER PROGRESO ──
+    if (actionId === 'NAV_BACK_SERVICES' || actionId === 'EDIT_STEP_SERVICES') {
+      const svcIds = getSelectedServiceIds()
+      return await this.renderServicesStep({
+        integrationBusinessId: businessId,
+        targetBusinessId,
+        targetBranchName: targetBranch.name,
+        targetBranchSlug: targetBranch.slug,
+        customerPhone: cleanFrom,
+        convId: conv.id,
+        selectedServiceIds: svcIds,
+        browsingAdditional: svcIds.length === 0,
+        page: 0,
+        currentMeta: { ...currentMeta, editingStepMenuOpen: false },
+      })
+    }
+
+    if (actionId === 'NAV_BACK_BARBER' || actionId === 'EDIT_STEP_BARBER') {
+      const svcIds = getSelectedServiceIds()
+      if (svcIds.length === 0) {
+        return await this.renderServicesStep({
+          integrationBusinessId: businessId,
+          targetBusinessId,
+          targetBranchName: targetBranch.name,
+          targetBranchSlug: targetBranch.slug,
+          customerPhone: cleanFrom,
+          convId: conv.id,
+          selectedServiceIds: [],
+          browsingAdditional: true,
+          page: 0,
+          currentMeta,
+        })
+      }
+      return await this.promptBarberSelection({
+        integrationBusinessId: businessId,
+        targetBusinessId,
+        targetBranchName: targetBranch.name,
+        targetBranchSlug: targetBranch.slug,
+        allowBarberSelection: integration.allowBarberSelection,
+        customerPhone: cleanFrom,
+        convId: conv.id,
+        serviceIds: svcIds,
+        currentMeta: { ...currentMeta, editingStepMenuOpen: false },
+        page: 0,
+        forceShowEvenIfSkipped: actionId === 'EDIT_STEP_BARBER',
+      })
+    }
+
+    if (actionId === 'NAV_BACK_DATE' || actionId === 'EDIT_STEP_DATE') {
+      const svcIds = getSelectedServiceIds()
+      return await this.promptDateSelection({
+        integrationBusinessId: businessId,
+        targetBusinessId,
+        targetBranchName: targetBranch.name,
+        targetBranchSlug: targetBranch.slug,
+        customerPhone: cleanFrom,
+        convId: conv.id,
+        serviceIds: svcIds,
+        barberId: conv.selectedBarberId,
+        offsetDays: currentMeta.dateOffsetDays || 0,
+        currentMeta: { ...currentMeta, editingStepMenuOpen: false, awaitingCustomDate: false },
+      })
+    }
+
+    if (actionId === 'NAV_BACK_TIME' || actionId === 'EDIT_STEP_TIME') {
+      const svcIds = getSelectedServiceIds()
+      if (conv.selectedDate && svcIds.length > 0) {
+        return await this.promptTimeSelection({
+          integrationBusinessId: businessId,
+          targetBusinessId,
+          targetBranchName: targetBranch.name,
+          targetBranchSlug: targetBranch.slug,
+          customerPhone: cleanFrom,
+          convId: conv.id,
+          serviceIds: svcIds,
+          barberId: conv.selectedBarberId,
+          chosenDate: conv.selectedDate,
+          excludeAppointmentId: conv.selectedAppointmentId,
+          page: 0,
+          currentMeta: { ...currentMeta, editingStepMenuOpen: false },
+        })
+      }
+    }
+
+    if (actionId === 'NAV_BACK_APPTS') {
+      return await this.handleViewAppointments({
+        businessId,
+        customerPhone: cleanFrom,
+        convId: conv.id,
+        branchIds: servedBranches.map((b) => b.id),
+        branchSlug: targetBranch.slug,
+        page: 0,
+      })
+    }
+
+    // 7. Máquina de Estados Principal
     switch (conv.state) {
       case 'IDLE':
       case 'MAIN_MENU': {
-        // Opción 1: Reservar cita
-        if (rawText === '1' || lowerText.includes('reservar') || lowerText.includes('agendar') || lowerText.includes('cita')) {
-          // Si hay múltiples sedes y el usuario aún no ha elegido sede, preguntar primero por la sede
+        const wantsBooking =
+          actionId === 'MENU_BOOK' ||
+          rawText === '1' ||
+          lowerText.includes('reservar') ||
+          lowerText.includes('agendar') ||
+          (lowerText.includes('cita') && !lowerText.includes('mis citas'))
+
+        if (wantsBooking) {
           if (hasMultipleBranches && !selectedBranchId) {
-            const branchMap: Record<string, string> = {}
-            let branchMenu = `👋 ¡Hola! Bienvenido a *${integration.business.company?.name || integration.business.name}* 💈\n\n`
-            branchMenu += `Contamos con varias sedes para tu atención. ¿En cuál de ellas deseas reservar?\n\n`
-            servedBranches.forEach((b, idx) => {
-              const num = (idx + 1).toString()
-              branchMap[num] = b.id
-              const addr = b.address ? ` — _${b.address}_` : ''
-              branchMenu += `*${num}.* ${b.name}${addr}\n`
+            return await this.promptBranchSelection({
+              businessId,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              companyName: displayBrandName,
+              servedBranches,
+              currentMeta,
+              page: 0,
+              prefixNotice: `👋 ¡Bienvenido a *${displayBrandName}*! Elige primero la sede donde deseas atenderte:`,
             })
-            branchMenu += `\n_Responde con el número de la sede deseada:_`
-
-            await prisma.whatsAppConversation.update({
-              where: { id: conv.id },
-              data: {
-                state: 'MAIN_MENU',
-                metadata: {
-                  ...currentMeta,
-                  branchSelectionPending: true,
-                  branchMap
-                }
-              }
-            })
-
-            await this.sendReply(businessId, cleanFrom, branchMenu)
-            return { handled: true, replyText: branchMenu }
           }
 
           if (!integration.bookingEnabled) {
-            const reply = `ℹ️ En este momento las reservas directas por WhatsApp están en mantenimiento o deshabilitadas temporalmente.\n\nPuedes reservar a través de nuestra web oficial:\n${getPublicPageUrl(targetBranch.slug)}\n\nO responde *3* para hablar con un asesor.`
-            await this.sendReply(businessId, cleanFrom, reply)
-            return { handled: true, replyText: reply }
-          }
-
-          // Cargar servicios activos reales de la sede seleccionada
-          const services = await prisma.service.findMany({
-            where: { businessId: targetBusinessId, isActive: true },
-            orderBy: { price: 'asc' }
-          })
-
-          if (services.length === 0) {
-            const reply = `💈 No hay servicios disponibles en este momento en ${targetBranch.name}. Por favor contacta a un asesor respondiendo *3*.`
-            await this.sendReply(businessId, cleanFrom, reply)
-            return { handled: true, replyText: reply }
-          }
-
-          const serviceMap: Record<string, string> = {}
-          let menuText = `💇‍♂️ *Servicios disponibles en ${targetBranch.name}:* ✂️\n\n`
-          services.forEach((s, idx) => {
-            const num = (idx + 1).toString()
-            serviceMap[num] = s.id
-            const price = Number(s.price).toLocaleString('es-CO')
-            menuText += `*${num}.* ${s.name} — *$${price}* (${s.duration} min)\n`
-          })
-          menuText += `\n*0.* Volver al menú principal\n\n_Escribe el número del servicio deseado:_`
-
-          await prisma.whatsAppConversation.update({
-            where: { id: conv.id },
-            data: {
-              state: 'SELECTING_SERVICE',
-              metadata: {
-                ...currentMeta,
-                services: serviceMap,
-                selectedBranchId: targetBusinessId,
-                branchName: targetBranch.name
-              }
+            const webUrl = buildBookingWebUrl(targetBranch.slug)
+            const spec: WhatsAppInteractiveMessageSpec = {
+              type: 'button',
+              bodyText: `ℹ️ En este momento las reservas directas por WhatsApp están pausadas temporalmente en *${targetBranch.name}*.\n\n📲 Puedes agendar directamente en nuestra página oficial:\n${webUrl}`,
+              buttons: [
+                { id: 'MENU_ADVISOR', title: '👤 Con un asesor' },
+                { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+              ],
             }
+            await this.sendInteractive(businessId, cleanFrom, spec, 'BOOKING_DISABLED')
+            return { handled: true, replyText: spec.bodyText, interactiveSent: spec }
+          }
+
+          return await this.renderServicesStep({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            selectedServiceIds: [],
+            browsingAdditional: true,
+            page: 0,
+            currentMeta: {
+              ...currentMeta,
+              selectedBranchId: targetBusinessId,
+              branchName: targetBranch.name,
+            },
           })
-
-          await this.sendReply(businessId, cleanFrom, menuText)
-          return { handled: true, replyText: menuText }
         }
 
-        // Opción 2: Mis Citas (consulta citas en todas las sedes asociadas a la empresa)
-        if (rawText === '2' || lowerText.includes('mis citas') || lowerText.includes('consultar')) {
-          return await this.handleViewAppointments(
+        const wantsMyAppts =
+          actionId === 'MENU_MY_APPTS' ||
+          rawText === '2' ||
+          lowerText.includes('mis citas') ||
+          lowerText.includes('consultar')
+
+        if (wantsMyAppts) {
+          return await this.handleViewAppointments({
             businessId,
-            cleanFrom,
-            conv.id,
-            servedBranches.map(b => b.id)
-          )
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            branchIds: servedBranches.map((b) => b.id),
+            branchSlug: targetBranch.slug,
+            page: 0,
+          })
         }
 
-        // Opción 3 o solicitud de Reprogramar / Hablar con un asesor
-        if (rawText === '3' || lowerText.includes('asesor') || lowerText.includes('humano') || lowerText.includes('persona') || lowerText.includes('reprogramar')) {
+        const wantsAdvisor =
+          actionId === 'MENU_ADVISOR' ||
+          rawText === '3' ||
+          lowerText.includes('asesor') ||
+          lowerText.includes('humano') ||
+          lowerText.includes('persona') ||
+          lowerText.includes('reprogramar')
+
+        if (wantsAdvisor) {
           return await this.handleTransferToAdvisor(
             businessId,
             cleanFrom,
             conv.id,
+            targetBranch.slug,
             integration.advisorMessage,
             lowerText.includes('reprogramar') ? 'reprogramar' : 'asesor'
           )
         }
 
-        // Si escribió un saludo general u otra cosa, mostrar el menú con la sede actual si existe
-        const welcome = await this.renderMainMenu(
-          integration.business.company?.name || integration.business.name,
-          integration.bookingEnabled,
-          selectedBranch?.name,
-          hasMultipleBranches
-        )
-        await this.sendReply(businessId, cleanFrom, welcome)
-        return { handled: true, replyText: welcome }
+        return await this.sendMainMenu({
+          businessId,
+          customerPhone: cleanFrom,
+          businessName: displayBrandName,
+          branchSlug: targetBranch.slug,
+          bookingEnabled: integration.bookingEnabled,
+          branchName: selectedBranch?.name,
+          hasMultipleBranches,
+        })
       }
 
       case 'SELECTING_SERVICE': {
-        if (rawText === '0') {
-          return await this.returnToMainMenu(businessId, cleanFrom, conv.id, integration.business.name, integration.bookingEnabled)
-        }
+        const currentSelectedIds = getSelectedServiceIds()
 
-        const metadata = (conv.metadata as { services?: Record<string, string> }) || {}
-        const serviceId = metadata.services?.[rawText]
-
-        if (!serviceId) {
-          const reply = `⚠️ Opción no válida. Por favor responde únicamente con el número del servicio que deseas, o *0* para volver.`
-          await this.sendReply(businessId, cleanFrom, reply)
-          return { handled: true, replyText: reply }
-        }
-
-        const service = await prisma.service.findUnique({ where: { id: serviceId } })
-        if (!service || !service.isActive) {
-          const reply = `⚠️ El servicio seleccionado ya no está disponible. Por favor elige otra opción.`
-          await this.sendReply(businessId, cleanFrom, reply)
-          return { handled: true, replyText: reply }
-        }
-
-        // Si la barbería permite selección de barbero
-        if (integration.allowBarberSelection) {
-          const barbers = await prisma.barber.findMany({
-            where: { businessId: targetBusinessId, status: 'ACTIVE' },
-            orderBy: { name: 'asc' }
+        // Paginación de catálogo de servicios
+        if (actionId.startsWith('SVC_PAGE:')) {
+          const nextPage = Math.max(0, Number(actionId.replace('SVC_PAGE:', '')) || 0)
+          return await this.renderServicesStep({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            selectedServiceIds: currentSelectedIds,
+            browsingAdditional: true,
+            page: nextPage,
+            currentMeta,
           })
-
-          if (barbers.length > 1) {
-            const barberMap: Record<string, string> = { '0': 'ANY' }
-            let barberText = `💈 *Selecciona tu Barbero preferido en ${targetBranch.name}:*\n\n`
-            barberText += `*0.* ⚡ Cualquiera disponible (Más rápido)\n`
-            barbers.forEach((b, idx) => {
-              const num = (idx + 1).toString()
-              barberMap[num] = b.id
-              barberText += `*${num}.* ${b.name}\n`
-            })
-            barberText += `\n_Responde con el número de tu preferencia:_`
-
-            await prisma.whatsAppConversation.update({
-              where: { id: conv.id },
-              data: {
-                state: 'SELECTING_BARBER',
-                selectedServiceId: service.id,
-                metadata: {
-                  ...currentMeta,
-                  barbers: barberMap,
-                  selectedBranchId: targetBusinessId,
-                  branchName: targetBranch.name
-                }
-              }
-            })
-
-            await this.sendReply(businessId, cleanFrom, barberText)
-            return { handled: true, replyText: barberText }
-          }
         }
 
-        // Si no hay selección de barbero o solo hay 1, pasar directamente a fechas
-        return await this.promptDateSelection(businessId, cleanFrom, conv.id, service.id, null)
+        // Volver un paso atrás en Servicios
+        if (rawText === '0' || ['atras', 'atrás', 'volver'].includes(lowerText)) {
+          if (currentMeta.browsingAdditionalServices && currentSelectedIds.length > 0) {
+            return await this.renderServicesStep({
+              integrationBusinessId: businessId,
+              targetBusinessId,
+              targetBranchName: targetBranch.name,
+              targetBranchSlug: targetBranch.slug,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              selectedServiceIds: currentSelectedIds,
+              browsingAdditional: false,
+              page: 0,
+              currentMeta,
+            })
+          }
+          return await this.returnToMainMenu({
+            businessId,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            businessName: displayBrandName,
+            branchSlug: targetBranch.slug,
+            bookingEnabled: integration.bookingEnabled,
+            branchName: selectedBranch?.name,
+            hasMultipleBranches,
+          })
+        }
+
+        // Ver carrito actual sin agregar nada
+        if (actionId === 'SVC_VIEW_CART' && currentSelectedIds.length > 0) {
+          return await this.renderServicesStep({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            selectedServiceIds: currentSelectedIds,
+            browsingAdditional: false,
+            page: 0,
+            currentMeta,
+          })
+        }
+
+        // Reiniciar selección de servicio para elegir otro desde cero
+        if (actionId === 'SVC_RESET') {
+          return await this.renderServicesStep({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            selectedServiceIds: [],
+            browsingAdditional: true,
+            page: 0,
+            currentMeta,
+          })
+        }
+
+        // Abrir lista para agregar otro servicio adicional
+        if (
+          actionId === 'SVC_ADD_MORE' ||
+          ['agregar', 'agregar servicio', 'otro', 'sumar', 'mas', 'más'].includes(lowerText)
+        ) {
+          return await this.renderServicesStep({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            selectedServiceIds: currentSelectedIds,
+            browsingAdditional: true,
+            page: 0,
+            currentMeta,
+          })
+        }
+
+        // Eliminar un servicio específico del carrito
+        if (actionId.startsWith('SVC_REM:')) {
+          const remId = actionId.replace('SVC_REM:', '').trim()
+          const updatedIds = currentSelectedIds.filter((id) => id !== remId)
+          return await this.renderServicesStep({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            selectedServiceIds: updatedIds,
+            browsingAdditional: updatedIds.length === 0,
+            page: 0,
+            currentMeta,
+            prefixNotice: '🗑️ Servicio retirado de tu selección.',
+          })
+        }
+
+        // Continuar al siguiente paso con los servicios seleccionados
+        if (
+          (actionId === 'SVC_CONTINUE' ||
+            ['continuar', 'listo', 'confirmar servicios', 'siguiente'].includes(lowerText)) &&
+          currentSelectedIds.length > 0
+        ) {
+          // Si ya tenía fecha seleccionada (ej. editando servicios desde resumen), revalidar horarios en esa fecha
+          if (conv.selectedDate) {
+            return await this.promptTimeSelection({
+              integrationBusinessId: businessId,
+              targetBusinessId,
+              targetBranchName: targetBranch.name,
+              targetBranchSlug: targetBranch.slug,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              serviceIds: currentSelectedIds,
+              barberId: conv.selectedBarberId,
+              chosenDate: conv.selectedDate,
+              excludeAppointmentId: conv.selectedAppointmentId,
+              page: 0,
+              currentMeta: {
+                ...currentMeta,
+                selectedServiceIds: currentSelectedIds,
+                browsingAdditionalServices: false,
+              },
+              prefixNotice: '✂️ *Servicios actualizados.* Elige el horario disponible para la nueva duración total:',
+            })
+          }
+
+          return await this.promptBarberSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            allowBarberSelection: integration.allowBarberSelection,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: currentSelectedIds,
+            currentMeta: {
+              ...currentMeta,
+              selectedServiceIds: currentSelectedIds,
+              browsingAdditionalServices: false,
+            },
+            page: 0,
+          })
+        }
+
+        // Agregar servicio por ID interactivo o alternativa numérica
+        const chosenServiceId = actionId.startsWith('SVC_ADD:')
+          ? actionId.replace('SVC_ADD:', '').trim()
+          : currentMeta.services?.[rawText]
+
+        if (chosenServiceId) {
+          const service = await prisma.service.findFirst({
+            where: { id: chosenServiceId, businessId: targetBusinessId, isActive: true },
+          })
+          if (!service) {
+            return await this.renderServicesStep({
+              integrationBusinessId: businessId,
+              targetBusinessId,
+              targetBranchName: targetBranch.name,
+              targetBranchSlug: targetBranch.slug,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              selectedServiceIds: currentSelectedIds,
+              browsingAdditional: currentSelectedIds.length === 0,
+              page: 0,
+              currentMeta,
+              prefixNotice: '⚠️ Ese servicio ya no está disponible. Elige otra opción:',
+            })
+          }
+
+          const updatedIds = Array.from(new Set([...currentSelectedIds, service.id]))
+          return await this.renderServicesStep({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            selectedServiceIds: updatedIds,
+            browsingAdditional: false,
+            page: 0,
+            currentMeta,
+          })
+        }
+
+        return await this.renderServicesStep({
+          integrationBusinessId: businessId,
+          targetBusinessId,
+          targetBranchName: targetBranch.name,
+          targetBranchSlug: targetBranch.slug,
+          customerPhone: cleanFrom,
+          convId: conv.id,
+          selectedServiceIds: currentSelectedIds,
+          browsingAdditional: currentSelectedIds.length === 0,
+          page: currentMeta.servicePage || 0,
+          currentMeta,
+          prefixNotice: '⚠️ Selecciona una opción usando la lista o los botones interactivos:',
+        })
       }
 
       case 'SELECTING_BARBER': {
-        const metadata = (conv.metadata as { barbers?: Record<string, string> }) || {}
-        const barberIdValue = metadata.barbers?.[rawText]
+        const svcIds = getSelectedServiceIds()
 
-        if (barberIdValue === undefined) {
-          const reply = `⚠️ Opción no válida. Por favor responde con el número del barbero o *0* para cualquiera disponible.`
-          await this.sendReply(businessId, cleanFrom, reply)
-          return { handled: true, replyText: reply }
+        if (actionId.startsWith('BARBER_PAGE:')) {
+          const nextPage = Math.max(0, Number(actionId.replace('BARBER_PAGE:', '')) || 0)
+          return await this.promptBarberSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            allowBarberSelection: integration.allowBarberSelection,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            currentMeta,
+            page: nextPage,
+            forceShowEvenIfSkipped: true,
+          })
         }
 
-        const selectedBarberId = barberIdValue === 'ANY' ? null : barberIdValue
-        return await this.promptDateSelection(businessId, cleanFrom, conv.id, conv.selectedServiceId!, selectedBarberId)
+        if (['atras', 'atrás', 'volver'].includes(lowerText)) {
+          return await this.renderServicesStep({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            selectedServiceIds: svcIds,
+            browsingAdditional: false,
+            page: 0,
+            currentMeta,
+          })
+        }
+
+        let resolvedBarberSelection: string | 'ANY' | undefined = undefined
+        if (actionId === 'BARBER_ANY' || rawText === '0' || lowerText.includes('cualquiera')) {
+          resolvedBarberSelection = 'ANY'
+        } else if (actionId.startsWith('BARBER_SEL:')) {
+          resolvedBarberSelection = actionId.replace('BARBER_SEL:', '').trim()
+        } else if (currentMeta.barbers?.[rawText] !== undefined) {
+          resolvedBarberSelection = currentMeta.barbers[rawText]
+        }
+
+        if (resolvedBarberSelection === undefined) {
+          return await this.promptBarberSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            allowBarberSelection: integration.allowBarberSelection,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            currentMeta,
+            page: currentMeta.barberPage || 0,
+            forceShowEvenIfSkipped: true,
+            prefixNotice: '⚠️ Por favor elige un barbero desde la lista interactiva:',
+          })
+        }
+
+        const selectedBarberId = resolvedBarberSelection === 'ANY' ? null : resolvedBarberSelection
+
+        // Si ya había una fecha elegida previamente (ej. el cliente retrocedió a cambiar barbero), conservar su fecha y verificar horarios
+        if (conv.selectedDate) {
+          return await this.promptTimeSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            barberId: selectedBarberId,
+            chosenDate: conv.selectedDate,
+            excludeAppointmentId: conv.selectedAppointmentId,
+            page: 0,
+            currentMeta,
+          })
+        }
+
+        return await this.promptDateSelection({
+          integrationBusinessId: businessId,
+          targetBusinessId,
+          targetBranchName: targetBranch.name,
+          targetBranchSlug: targetBranch.slug,
+          customerPhone: cleanFrom,
+          convId: conv.id,
+          serviceIds: svcIds,
+          barberId: selectedBarberId,
+          offsetDays: 0,
+          currentMeta,
+        })
       }
 
       case 'SELECTING_DATE': {
-        if (rawText === '0') {
-          return await this.returnToMainMenu(
-            businessId,
-            cleanFrom,
-            conv.id,
-            integration.business.company?.name || integration.business.name,
-            integration.bookingEnabled,
-            undefined,
-            selectedBranch?.name,
-            hasMultipleBranches
-          )
+        const svcIds = getSelectedServiceIds()
+
+        // Paginar fechas ("Ver más fechas")
+        if (actionId.startsWith('DATE_MORE:') || ['mas fechas', 'más fechas', 'siguiente'].includes(lowerText)) {
+          const nextOffset = actionId.startsWith('DATE_MORE:')
+            ? Math.max(0, Number(actionId.replace('DATE_MORE:', '')) || 0)
+            : (currentMeta.dateOffsetDays || 0) + 7
+
+          return await this.promptDateSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            barberId: conv.selectedBarberId,
+            offsetDays: nextOffset,
+            currentMeta: { ...currentMeta, awaitingCustomDate: false },
+          })
         }
 
-        const metadata = (conv.metadata as { dates?: Record<string, string> }) || {}
-        const chosenDate = metadata.dates?.[rawText]
+        if (actionId === 'DATE_LIST_OPEN') {
+          return await this.promptDateSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            barberId: conv.selectedBarberId,
+            offsetDays: currentMeta.dateOffsetDays || 0,
+            currentMeta: { ...currentMeta, awaitingCustomDate: false },
+          })
+        }
+
+        // Solicitud explícita de escribir fecha personalizada
+        if (actionId === 'DATE_CUSTOM' || lowerText.includes('otra fecha')) {
+          await prisma.whatsAppConversation.update({
+            where: { id: conv.id },
+            data: {
+              metadata: {
+                ...currentMeta,
+                awaitingCustomDate: true,
+              } as Prisma.InputJsonValue,
+            },
+          })
+
+          const customPrompt: WhatsAppInteractiveMessageSpec = {
+            type: 'button',
+            bodyText: `✍️ *Escribir fecha personalizada*\n\nIndícanos qué fecha deseas consultar (por ejemplo: *15/12*, *2026-12-15* o *15 de diciembre*).\n\n_Tus servicios y barbero seleccionados se mantienen guardados._`,
+            buttons: [
+              { id: 'DATE_LIST_OPEN', title: '📅 Ver lista fechas' },
+              {
+                id: currentMeta.barberStepShown ? 'NAV_BACK_BARBER' : 'NAV_BACK_SERVICES',
+                title: '⬅️ Paso anterior',
+              },
+            ],
+          }
+          await this.sendInteractive(businessId, cleanFrom, customPrompt, 'PROMPT_CUSTOM_DATE')
+          return { handled: true, replyText: customPrompt.bodyText, interactiveSent: customPrompt }
+        }
+
+        // Retroceder un paso sin perder selección
+        if (rawText === '0' || ['atras', 'atrás', 'volver'].includes(lowerText)) {
+          if (conv.selectedAppointmentId) {
+            return await this.renderAppointmentDetails(
+              businessId,
+              cleanFrom,
+              conv.id,
+              conv.selectedAppointmentId,
+              targetBranch.slug
+            )
+          }
+          if (currentMeta.barberStepShown) {
+            return await this.promptBarberSelection({
+              integrationBusinessId: businessId,
+              targetBusinessId,
+              targetBranchName: targetBranch.name,
+              targetBranchSlug: targetBranch.slug,
+              allowBarberSelection: integration.allowBarberSelection,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              serviceIds: svcIds,
+              currentMeta,
+              page: 0,
+              forceShowEvenIfSkipped: true,
+            })
+          }
+          return await this.renderServicesStep({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            selectedServiceIds: svcIds,
+            browsingAdditional: false,
+            page: 0,
+            currentMeta,
+          })
+        }
+
+        // Resolver fecha seleccionada por ID de lista, número o fecha personalizada escrita
+        let chosenDate: string | null = null
+        if (actionId.startsWith('DATE_SEL:')) {
+          chosenDate = actionId.replace('DATE_SEL:', '').trim()
+        } else if (currentMeta.dates?.[rawText]) {
+          chosenDate = currentMeta.dates[rawText]
+        } else {
+          chosenDate = parseFlexibleCustomDate(rawText)
+        }
 
         if (!chosenDate) {
-          const reply = `⚠️ Opción no válida. Por favor selecciona el número de la fecha en la lista.`
-          await this.sendReply(businessId, cleanFrom, reply)
-          return { handled: true, replyText: reply }
+          return await this.promptDateSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            barberId: conv.selectedBarberId,
+            offsetDays: currentMeta.dateOffsetDays || 0,
+            currentMeta: { ...currentMeta, awaitingCustomDate: false },
+            prefixNotice:
+              '⚠️ No reconocimos esa fecha. Selecciónala en la lista interactiva o escríbela en formato *DD/MM* (ej: *18/12*):',
+          })
         }
 
-        // Consultar turnos disponibles reales en BarberOS para la sede objetivo
-        const slots = await WhatsAppAvailabilityHelper.getAvailableSlots({
-          businessId: targetBusinessId,
-          serviceId: conv.selectedServiceId!,
+        // Validar que la fecha no sea pasada
+        const now = new Date()
+        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+        const [cy, cm, cd] = chosenDate.split('-').map(Number)
+        const chosenStart = new Date(cy, cm - 1, cd).getTime()
+
+        if (chosenStart < todayStart) {
+          return await this.promptDateSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            barberId: conv.selectedBarberId,
+            offsetDays: 0,
+            currentMeta: { ...currentMeta, awaitingCustomDate: false },
+            prefixNotice: '⚠️ Esa fecha ya pasó. Por favor selecciona una fecha a partir de hoy:',
+          })
+        }
+
+        return await this.promptTimeSelection({
+          integrationBusinessId: businessId,
+          targetBusinessId,
+          targetBranchName: targetBranch.name,
+          targetBranchSlug: targetBranch.slug,
+          customerPhone: cleanFrom,
+          convId: conv.id,
+          serviceIds: svcIds,
           barberId: conv.selectedBarberId,
-          dateStr: chosenDate
+          chosenDate,
+          excludeAppointmentId: conv.selectedAppointmentId,
+          page: 0,
+          currentMeta: { ...currentMeta, awaitingCustomDate: false },
         })
-
-        if (slots.length === 0) {
-          const reply = `😔 No quedan turnos disponibles para esa fecha en ${targetBranch.name}. Por favor responde *0* para elegir otra fecha u otro barbero.`
-          await this.sendReply(businessId, cleanFrom, reply)
-          return { handled: true, replyText: reply }
-        }
-
-        const slotMap: Record<string, { timeStr: string; barberId: string; displayTime: string }> = {}
-        let slotText = `⏰ *Horarios disponibles en ${targetBranch.name} (${chosenDate}):*\n\n`
-        // Mostrar hasta 10 turnos
-        slots.slice(0, 10).forEach((slot, idx) => {
-          const num = (idx + 1).toString()
-          slotMap[num] = {
-            timeStr: slot.timeStr,
-            barberId: slot.barberId,
-            displayTime: slot.displayTime
-          }
-          slotText += `*${num}.* ${slot.displayTime}\n`
-        })
-        slotText += `\n*0.* Elegir otra fecha\n\n_Escribe el número de la hora deseada:_`
-
-        await prisma.whatsAppConversation.update({
-          where: { id: conv.id },
-          data: {
-            state: 'SELECTING_TIME',
-            selectedDate: chosenDate,
-            metadata: {
-              ...currentMeta,
-              slots: slotMap,
-              selectedBranchId: targetBusinessId,
-              branchName: targetBranch.name
-            }
-          }
-        })
-
-        await this.sendReply(businessId, cleanFrom, slotText)
-        return { handled: true, replyText: slotText }
       }
 
       case 'SELECTING_TIME': {
-        if (rawText === '0') {
-          return await this.promptDateSelection(businessId, cleanFrom, conv.id, conv.selectedServiceId!, conv.selectedBarberId)
+        const svcIds = getSelectedServiceIds()
+
+        if (actionId.startsWith('SLOT_PAGE:') || ['mas', 'más', 'siguiente'].includes(lowerText)) {
+          const nextPage = actionId.startsWith('SLOT_PAGE:')
+            ? Math.max(0, Number(actionId.replace('SLOT_PAGE:', '')) || 0)
+            : (currentMeta.slotPage || 0) + 1
+
+          return await this.promptTimeSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            barberId: conv.selectedBarberId,
+            chosenDate: conv.selectedDate!,
+            excludeAppointmentId: conv.selectedAppointmentId,
+            page: nextPage,
+            currentMeta,
+          })
         }
 
-        const metadata = (conv.metadata as { slots?: Record<string, { timeStr: string; barberId: string; displayTime: string }> }) || {}
-        const chosenSlot = metadata.slots?.[rawText]
-
-        if (!chosenSlot) {
-          const reply = `⚠️ Opción no válida. Por favor responde con el número del horario deseado.`
-          await this.sendReply(businessId, cleanFrom, reply)
-          return { handled: true, replyText: reply }
+        if (rawText === '0' || ['atras', 'atrás', 'volver'].includes(lowerText)) {
+          return await this.promptDateSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            barberId: conv.selectedBarberId,
+            offsetDays: currentMeta.dateOffsetDays || 0,
+            currentMeta,
+          })
         }
 
-        const service = await prisma.service.findUnique({ where: { id: conv.selectedServiceId! } })
-        const barber = chosenSlot.barberId ? await prisma.barber.findUnique({ where: { id: chosenSlot.barberId } }) : null
-        const servicePriceNum = Number(service?.price || 0)
-        const depositCfg = parseBusinessDepositConfig(targetBranch)
-        const { depositRequired, remainingBalance } = calculateDepositAmount(servicePriceNum, depositCfg)
-        const methodsSummary = depositCfg.depositEnabled && depositRequired > 0
-          ? formatPaymentMethodsSummary(depositCfg)
-          : ''
+        let chosenSlot: { timeStr: string; barberId: string; displayTime: string } | undefined =
+          undefined
 
-        let depositBlock = ''
-        if (depositCfg.depositEnabled && depositRequired > 0) {
-          depositBlock = `\n💳 *Anticipo requerido:* $${depositRequired.toLocaleString('es-CO')}\n💵 *Saldo en barbería:* $${remainingBalance.toLocaleString('es-CO')}${
-            methodsSummary ? `\n\n📌 *Datos de pago para anticipo:*\n${methodsSummary}` : ''
-          }`
-        }
-
-        const summary = `📋 *Resumen de tu Reserva:*
-───────────────────
-💈 *Sede:* ${targetBranch.name}${targetBranch.address ? ` (${targetBranch.address})` : ''}
-💇‍♂️ *Servicio:* ${service?.name}
-✂️ *Barbero:* ${barber?.name || 'Asignado automáticamente'}
-📅 *Fecha:* ${conv.selectedDate}
-⏰ *Hora:* ${chosenSlot.displayTime}
-💰 *Total:* $${servicePriceNum.toLocaleString('es-CO')}${depositBlock}
-───────────────────
-¿Deseas confirmar tu cita?
-*1.* ✅ Sí, confirmar mi cita
-*2.* 🔄 Cambiar horario
-*0.* ❌ Cancelar y salir`
-
-        await prisma.whatsAppConversation.update({
-          where: { id: conv.id },
-          data: {
-            state: 'CONFIRMING_BOOKING',
-            selectedTime: chosenSlot.timeStr,
-            selectedBarberId: chosenSlot.barberId,
-            metadata: {
-              ...currentMeta,
-              confirmedSlot: chosenSlot,
-              selectedBranchId: targetBusinessId,
-              branchName: targetBranch.name
+        if (actionId.startsWith('SLOT_SEL:')) {
+          const payload = actionId.replace('SLOT_SEL:', '')
+          const [timeStr, slotBarberId] = payload.split('|')
+          if (timeStr && slotBarberId) {
+            chosenSlot = {
+              timeStr,
+              barberId: slotBarberId,
+              displayTime: WhatsAppAvailabilityHelper.format12Hour(timeStr),
             }
           }
-        })
-
-        await this.sendReply(businessId, cleanFrom, summary)
-        return { handled: true, replyText: summary }
-      }
-
-      case 'CONFIRMING_BOOKING': {
-        if (rawText === '0') {
-          return await this.returnToMainMenu(
-            businessId,
-            cleanFrom,
-            conv.id,
-            integration.business.company?.name || integration.business.name,
-            integration.bookingEnabled,
-            '❌ Proceso de reserva cancelado.',
-            selectedBranch?.name,
-            hasMultipleBranches
+        } else if (currentMeta.slots?.[rawText]) {
+          chosenSlot = currentMeta.slots[rawText]
+        } else if (currentMeta.slots) {
+          // Búsqueda flexible por texto de hora (ej: "10:30" o "3:00 pm")
+          const normInput = lowerText.replace(/\s+/g, '')
+          chosenSlot = Object.values(currentMeta.slots).find(
+            (s) =>
+              s.timeStr === normInput ||
+              s.displayTime.toLowerCase().replace(/\s+/g, '') === normInput
           )
         }
 
-        if (rawText === '2') {
-          return await this.promptDateSelection(businessId, cleanFrom, conv.id, conv.selectedServiceId!, conv.selectedBarberId)
+        if (!chosenSlot) {
+          return await this.promptTimeSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId,
+            targetBranchName: targetBranch.name,
+            targetBranchSlug: targetBranch.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            barberId: conv.selectedBarberId,
+            chosenDate: conv.selectedDate!,
+            excludeAppointmentId: conv.selectedAppointmentId,
+            page: currentMeta.slotPage || 0,
+            currentMeta,
+            prefixNotice: '⚠️ Por favor elige uno de los horarios disponibles desde la lista interactiva:',
+          })
         }
 
-        if (rawText === '1') {
+        return await this.renderBookingSummary({
+          integrationBusinessId: businessId,
+          targetBranch,
+          customerPhone: cleanFrom,
+          convId: conv.id,
+          serviceIds: svcIds,
+          chosenDate: conv.selectedDate!,
+          chosenSlot,
+          isReschedule: Boolean(conv.selectedAppointmentId),
+          currentMeta,
+        })
+      }
+
+      case 'CONFIRMING_BOOKING': {
+        const svcIds = getSelectedServiceIds()
+
+        if (actionId === 'EDIT_BACK_SUMMARY') {
+          const savedSlot = currentMeta.confirmedSlot || {
+            timeStr: conv.selectedTime!,
+            barberId: conv.selectedBarberId || '',
+            displayTime: WhatsAppAvailabilityHelper.format12Hour(conv.selectedTime || '10:00'),
+          }
+          return await this.renderBookingSummary({
+            integrationBusinessId: businessId,
+            targetBranch,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            chosenDate: conv.selectedDate!,
+            chosenSlot: savedSlot,
+            isReschedule: Boolean(conv.selectedAppointmentId),
+            currentMeta: { ...currentMeta, editingStepMenuOpen: false },
+          })
+        }
+
+        // Menú interactivo para retroceder a cualquier paso sin perder lo demás
+        if (
+          actionId === 'BOOK_EDIT' ||
+          rawText === '2' ||
+          ['modificar', 'cambiar', 'editar', 'atras', 'atrás', 'volver'].includes(lowerText)
+        ) {
+          await prisma.whatsAppConversation.update({
+            where: { id: conv.id },
+            data: {
+              metadata: {
+                ...currentMeta,
+                editingStepMenuOpen: true,
+              } as Prisma.InputJsonValue,
+            },
+          })
+
+          const editList: WhatsAppInteractiveMessageSpec = {
+            type: 'list',
+            headerText: 'Modificar tu reserva',
+            bodyText: `✏️ *¿Qué dato deseas ajustar?*\nConservaremos el resto de tu selección para que no tengas que empezar de nuevo.`,
+            buttonText: 'Elegir cambio',
+            sections: [
+              {
+                title: 'Pasos de tu reserva',
+                rows: [
+                  {
+                    id: 'EDIT_STEP_TIME',
+                    title: '⏰ Cambiar hora',
+                    description: `Elegir otra hora en ${conv.selectedDate}`,
+                  },
+                  {
+                    id: 'EDIT_STEP_DATE',
+                    title: '📅 Cambiar fecha',
+                    description: 'Consultar otro día manteniendo tus servicios',
+                  },
+                  {
+                    id: 'EDIT_STEP_BARBER',
+                    title: '💈 Cambiar barbero',
+                    description: 'Elegir otro profesional disponible',
+                  },
+                  {
+                    id: 'EDIT_STEP_SERVICES',
+                    title: '✂️ Agregar / Quitar',
+                    description: 'Modificar los servicios de tu cita',
+                  },
+                ],
+              },
+              {
+                title: 'Resumen',
+                rows: [
+                  {
+                    id: 'EDIT_BACK_SUMMARY',
+                    title: '↩️ Volver al resumen',
+                    description: 'Regresar a confirmar tu cita actual',
+                  },
+                ],
+              },
+            ],
+          }
+
+          await this.sendInteractive(businessId, cleanFrom, editList, 'BOOKING_EDIT_MENU')
+          return { handled: true, replyText: editList.bodyText, interactiveSent: editList }
+        }
+
+        if (rawText === '0') {
+          return await this.returnToMainMenu({
+            businessId,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            businessName: displayBrandName,
+            branchSlug: targetBranch.slug,
+            bookingEnabled: integration.bookingEnabled,
+            prefixMsg: '❌ Proceso de reserva cancelado.',
+            branchName: selectedBranch?.name,
+            hasMultipleBranches,
+          })
+        }
+
+        if (
+          actionId === 'BOOK_CONFIRM' ||
+          rawText === '1' ||
+          ['confirmar', 'si', 'sí', 'acepto', 'confirmar cita'].includes(lowerText)
+        ) {
           const [year, month, day] = conv.selectedDate!.split('-').map(Number)
           const [hour, min] = conv.selectedTime!.split(':').map(Number)
           const appointmentDate = new Date(year, month - 1, day, hour, min, 0)
 
           try {
             if (conv.selectedAppointmentId) {
-              // Reprogramación en el mismo registro preservando historial y anticipo
               const rescheduled = await rescheduleCentralizedBooking({
                 appointmentId: conv.selectedAppointmentId,
                 businessId: targetBusinessId,
                 newDate: appointmentDate,
                 newBarberId: conv.selectedBarberId,
-                newServiceId: conv.selectedServiceId,
+                newServiceId: svcIds[0],
+                newServiceIds: svcIds,
               })
 
               await prisma.whatsAppConversation.update({
@@ -688,26 +1613,34 @@ export class WhatsAppConversationEngine {
                 },
               })
 
-              await WhatsAppService.sendAppointmentRescheduled(
-                rescheduled.id,
-                appointmentDate
-              )
+              await WhatsAppService.sendAppointmentRescheduled(rescheduled.id, appointmentDate)
 
-              return { handled: true, replyText: 'Cita reprogramada' }
+              const webLink = buildBookingWebUrl(targetBranch.slug, rescheduled.reservationCode)
+              const doneSpec: WhatsAppInteractiveMessageSpec = {
+                type: 'button',
+                bodyText: `✅ *¡Cita reprogramada con éxito en ${targetBranch.name}!*\n\n🔖 *Código:* ${rescheduled.reservationCode}\n📲 *Ver en web:* ${webLink}`,
+                buttons: [
+                  { id: 'MENU_MY_APPTS', title: '📋 Ver mis citas' },
+                  { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+                ],
+              }
+              await this.sendInteractive(businessId, cleanFrom, doneSpec, 'RESCHEDULE_SUCCESS_ACTIONS')
+
+              return { handled: true, replyText: 'Cita reprogramada', interactiveSent: doneSpec }
             }
 
-            // Nueva reserva usando el motor centralizado (con control transaccional y anticipos)
             const { appointment: newAppointment } = await createCentralizedBooking({
               businessId: targetBusinessId,
-              serviceId: conv.selectedServiceId!,
+              serviceId: svcIds[0],
+              serviceIds: svcIds,
               barberId: conv.selectedBarberId,
               date: appointmentDate,
               clientName: ctx.senderName || 'Cliente WhatsApp',
               clientPhone: cleanFrom,
+              whatsappConsent: true,
               source: 'WHATSAPP',
             })
 
-            // Resetear conversación conservando la sede seleccionada
             await prisma.whatsAppConversation.update({
               where: { id: conv.id },
               data: {
@@ -724,198 +1657,1438 @@ export class WhatsAppConversationEngine {
               },
             })
 
-            // Enviar confirmación formal por WhatsApp (incluye instrucciones de anticipo si aplica)
             await WhatsAppService.sendAppointmentConfirmation(newAppointment.id)
 
-            return { handled: true, replyText: 'Cita confirmada' }
+            const manageUrl = buildBookingWebUrl(targetBranch.slug, newAppointment.reservationCode)
+            const postConfirmSpec: WhatsAppInteractiveMessageSpec = {
+              type: 'button',
+              bodyText: `🎉 *¡Reserva registrada en ${targetBranch.name}!*\n\n🔖 *Código:* ${newAppointment.reservationCode}\n📲 *Gestionar en web:* ${manageUrl}`,
+              buttons: [
+                { id: 'MENU_MY_APPTS', title: '📋 Mis citas' },
+                { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+              ],
+            }
+            await this.sendInteractive(businessId, cleanFrom, postConfirmSpec, 'BOOKING_SUCCESS_ACTIONS')
+
+            return { handled: true, replyText: 'Cita confirmada', interactiveSent: postConfirmSpec }
           } catch (err: unknown) {
+            // PERSISTENCIA CONVERSACIONAL: Si ese turno se ocupó justo antes de confirmar,
+            // NO borramos los servicios, barbero ni fecha: volvemos directo a horarios disponibles.
             const errMsg =
               err instanceof BookingEngineError
                 ? err.message
-                : 'Ese turno acaba de ser ocupado o no se encuentra disponible.'
-            const reply = `⚠️ *No se pudo completar la reserva:* ${errMsg}\n\nPor favor responde *1* para elegir otro horario.`
-            await prisma.whatsAppConversation.update({
-              where: { id: conv.id },
-              data: { state: 'MAIN_MENU' },
+                : 'Ese horario acaba de ocuparse hace unos segundos.'
+
+            return await this.promptTimeSelection({
+              integrationBusinessId: businessId,
+              targetBusinessId,
+              targetBranchName: targetBranch.name,
+              targetBranchSlug: targetBranch.slug,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              serviceIds: svcIds,
+              barberId: currentMeta.barberStepShown ? conv.selectedBarberId : null,
+              chosenDate: conv.selectedDate!,
+              excludeAppointmentId: conv.selectedAppointmentId,
+              page: 0,
+              currentMeta,
+              prefixNotice: `⚠️ *No pudimos tomar ese horario:* ${errMsg}\n\nTus servicios y fecha siguen guardados. Elige otro horario libre:`,
             })
-            await this.sendReply(businessId, cleanFrom, reply)
-            return { handled: true, replyText: reply }
           }
         }
 
-        const reply = `Por favor responde con *1* para confirmar tu cita, *2* para cambiar de horario o *0* para cancelar.`
-        await this.sendReply(businessId, cleanFrom, reply)
-        return { handled: true, replyText: reply }
+        const savedSlot = currentMeta.confirmedSlot || {
+          timeStr: conv.selectedTime!,
+          barberId: conv.selectedBarberId || '',
+          displayTime: WhatsAppAvailabilityHelper.format12Hour(conv.selectedTime || '10:00'),
+        }
+        return await this.renderBookingSummary({
+          integrationBusinessId: businessId,
+          targetBranch,
+          customerPhone: cleanFrom,
+          convId: conv.id,
+          serviceIds: svcIds,
+          chosenDate: conv.selectedDate!,
+          chosenSlot: savedSlot,
+          isReschedule: Boolean(conv.selectedAppointmentId),
+          currentMeta,
+          prefixNotice: 'Por favor utiliza los botones inferiores para confirmar o modificar tu cita:',
+        })
       }
 
       case 'VIEWING_APPOINTMENTS': {
-        if (rawText === '0') {
-          return await this.returnToMainMenu(businessId, cleanFrom, conv.id, integration.business.name, integration.bookingEnabled)
+        if (actionId.startsWith('APPT_PAGE:')) {
+          const nextPage = Math.max(0, Number(actionId.replace('APPT_PAGE:', '')) || 0)
+          return await this.handleViewAppointments({
+            businessId,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            branchIds: servedBranches.map((b) => b.id),
+            branchSlug: targetBranch.slug,
+            page: nextPage,
+          })
         }
 
-        const metadata = (conv.metadata as { appointments?: Record<string, string> }) || {}
-        const apptId = metadata.appointments?.[rawText]
-
-        if (!apptId) {
-          const reply = `⚠️ Opción no válida. Responde con el número de la cita que deseas gestionar, o *0* para volver.`
-          await this.sendReply(businessId, cleanFrom, reply)
-          return { handled: true, replyText: reply }
+        if (rawText === '0' || ['atras', 'atrás', 'volver'].includes(lowerText)) {
+          return await this.returnToMainMenu({
+            businessId,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            businessName: displayBrandName,
+            branchSlug: targetBranch.slug,
+            bookingEnabled: integration.bookingEnabled,
+            branchName: selectedBranch?.name,
+            hasMultipleBranches,
+          })
         }
 
-        const appt = await prisma.appointment.findUnique({
-          where: { id: apptId },
-          include: { service: true, barber: true }
-        })
+        const chosenApptId = actionId.startsWith('APPT_SEL:')
+          ? actionId.replace('APPT_SEL:', '').trim()
+          : currentMeta.appointments?.[rawText]
 
-        if (!appt) {
-          return await this.returnToMainMenu(businessId, cleanFrom, conv.id, integration.business.name, integration.bookingEnabled, 'Cita no encontrada.')
+        if (!chosenApptId) {
+          return await this.handleViewAppointments({
+            businessId,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            branchIds: servedBranches.map((b) => b.id),
+            branchSlug: targetBranch.slug,
+            page: currentMeta.apptPage || 0,
+            prefixNotice: '⚠️ Selecciona la cita que deseas gestionar desde la lista interactiva:',
+          })
         }
 
-        const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(new Date(appt.date))
-
-        const details = `📋 *Detalle de tu Cita:*
-• Servicio: *${appt.service.name}*
-• Barbero: *${appt.barber.name}*
-• Fecha: *${formattedDate}*
-• Hora: *${formattedTime}*
-• Código: *${appt.reservationCode}*
-
-¿Qué deseas hacer con esta cita?
-*1.* 🔄 Reprogramar fecha u hora
-*2.* ❌ Cancelar cita
-*0.* Volver al menú`
-
-        await prisma.whatsAppConversation.update({
-          where: { id: conv.id },
-          data: {
-            state: 'CONFIRMING_CANCEL',
-            selectedAppointmentId: appt.id
-          }
-        })
-
-        await this.sendReply(businessId, cleanFrom, details)
-        return { handled: true, replyText: details }
+        return await this.renderAppointmentDetails(
+          businessId,
+          cleanFrom,
+          conv.id,
+          chosenApptId,
+          targetBranch.slug
+        )
       }
 
       case 'CONFIRMING_CANCEL': {
-        if (rawText === '0') {
-          return await this.returnToMainMenu(businessId, cleanFrom, conv.id, integration.business.name, integration.bookingEnabled)
+        const activeApptId =
+          (actionId.startsWith('APPT_RESCHEDULE:') && actionId.replace('APPT_RESCHEDULE:', '')) ||
+          (actionId.startsWith('APPT_CANCEL_REQ:') && actionId.replace('APPT_CANCEL_REQ:', '')) ||
+          (actionId.startsWith('APPT_CANCEL_CONFIRM:') &&
+            actionId.replace('APPT_CANCEL_CONFIRM:', '')) ||
+          (actionId.startsWith('APPT_CANCEL_ABORT:') &&
+            actionId.replace('APPT_CANCEL_ABORT:', '')) ||
+          conv.selectedAppointmentId
+
+        if (!activeApptId) {
+          return await this.returnToMainMenu({
+            businessId,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            businessName: displayBrandName,
+            branchSlug: targetBranch.slug,
+            bookingEnabled: integration.bookingEnabled,
+            branchName: selectedBranch?.name,
+            hasMultipleBranches,
+          })
         }
 
-        if (rawText === '2') {
-          // Cancelar la cita de forma segura
-          await prisma.appointment.update({
-            where: { id: conv.selectedAppointmentId! },
-            data: { status: 'CANCELLED' }
+        // Abortar confirmación de cancelación -> regresar al detalle de la cita
+        if (
+          actionId.startsWith('APPT_CANCEL_ABORT:') ||
+          (currentMeta.pendingCancelConfirmation &&
+            ['no', 'mantener', 'volver', 'atras', 'atrás', '0'].includes(lowerText))
+        ) {
+          await prisma.whatsAppConversation.update({
+            where: { id: conv.id },
+            data: {
+              metadata: {
+                ...currentMeta,
+                pendingCancelConfirmation: false,
+              } as Prisma.InputJsonValue,
+            },
           })
+          return await this.renderAppointmentDetails(
+            businessId,
+            cleanFrom,
+            conv.id,
+            activeApptId,
+            targetBranch.slug,
+            '✅ Tu cita se mantiene programada sin cambios.'
+          )
+        }
+
+        // Paso 1 de cancelación: Solicitar confirmación explícita con botones nativos
+        if (
+          actionId.startsWith('APPT_CANCEL_REQ:') ||
+          (!currentMeta.pendingCancelConfirmation &&
+            (rawText === '2' || lowerText === 'cancelar' || lowerText === 'cancelar cita'))
+        ) {
+          const appt = await prisma.appointment.findUnique({
+            where: { id: activeApptId },
+            include: { barber: true, service: true, business: true },
+          })
+
+          if (!appt) {
+            return await this.returnToMainMenu({
+              businessId,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              businessName: displayBrandName,
+              branchSlug: targetBranch.slug,
+              bookingEnabled: integration.bookingEnabled,
+              prefixMsg: 'ℹ️ La cita seleccionada ya no está disponible.',
+              branchName: selectedBranch?.name,
+              hasMultipleBranches,
+            })
+          }
 
           await prisma.whatsAppConversation.update({
             where: { id: conv.id },
-            data: { state: 'IDLE', selectedAppointmentId: null }
+            data: {
+              selectedAppointmentId: appt.id,
+              metadata: {
+                ...currentMeta,
+                pendingCancelConfirmation: true,
+              } as Prisma.InputJsonValue,
+            },
           })
 
-          const reply = `✅ *Tu cita ha sido cancelada exitosamente.*\n\nSi deseas agendar en otra oportunidad, simplemente escribe *hola* o *menu*. ¡Te esperamos pronto!`
-          await this.sendReply(businessId, cleanFrom, reply)
-          return { handled: true, replyText: reply }
+          const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(
+            new Date(appt.date)
+          )
+          const confirmCancelSpec: WhatsAppInteractiveMessageSpec = {
+            type: 'button',
+            headerText: 'Confirmar cancelación',
+            bodyText: `⚠️ *¿Deseas cancelar definitivamente esta cita?*\n\n💈 *Sede:* ${appt.business.name}\n✂️ *Barbero:* ${appt.barber.name}\n📅 *Fecha:* ${formattedDate}\n⏰ *Hora:* ${formattedTime}\n🔖 *Código:* ${appt.reservationCode}`,
+            buttons: [
+              { id: `APPT_CANCEL_CONFIRM:${appt.id}`, title: '✅ Sí, cancelar' },
+              { id: `APPT_CANCEL_ABORT:${appt.id}`, title: '↩️ No, mantener' },
+            ],
+          }
+          await this.sendInteractive(
+            businessId,
+            cleanFrom,
+            confirmCancelSpec,
+            'CANCEL_SECOND_STEP_PROMPT'
+          )
+          return {
+            handled: true,
+            replyText: confirmCancelSpec.bodyText,
+            interactiveSent: confirmCancelSpec,
+          }
         }
 
-        if (rawText === '1') {
-          // Reprogramar: Obtener el servicio y barbero de la cita actual
+        // Paso 2 de cancelación: Ejecutar cancelación confirmada
+        if (
+          actionId.startsWith('APPT_CANCEL_CONFIRM:') ||
+          (currentMeta.pendingCancelConfirmation &&
+            ['si', 'sí', 'confirmar', 'confirmar cancelar', 'si cancelar'].includes(lowerText))
+        ) {
+          const appt = await prisma.appointment.findUnique({
+            where: { id: activeApptId },
+            include: { business: true, client: true, service: true },
+          })
+
+          if (!appt) {
+            return await this.returnToMainMenu({
+              businessId,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              businessName: displayBrandName,
+              branchSlug: targetBranch.slug,
+              bookingEnabled: integration.bookingEnabled,
+              branchName: selectedBranch?.name,
+              hasMultipleBranches,
+            })
+          }
+
+          if (appt.status !== 'CANCELLED' && appt.status !== 'COMPLETED') {
+            await prisma.appointment.update({
+              where: { id: appt.id },
+              data: { status: 'CANCELLED' },
+            })
+
+            try {
+              const { dispatchAppointmentNotification } = await import('@/lib/push-dispatcher')
+              await dispatchAppointmentNotification({
+                eventType: 'APPOINTMENT_CANCELLED',
+                appointmentId: appt.id,
+                businessId: appt.businessId,
+                barberId: appt.barberId,
+                clientName: appt.client?.name,
+                serviceName: appt.service?.name,
+              })
+            } catch {
+              // Ignorar si no hay suscripciones push activas
+            }
+
+            await WhatsAppService.sendAppointmentCancellation(appt.id)
+          }
+
+          await prisma.whatsAppConversation.update({
+            where: { id: conv.id },
+            data: {
+              state: 'IDLE',
+              selectedAppointmentId: null,
+              metadata: selectedBranchId
+                ? { selectedBranchId, branchName: selectedBranch?.name }
+                : undefined,
+            },
+          })
+
+          const webUrl = buildBookingWebUrl(appt.business.slug)
+          const cancelledSpec: WhatsAppInteractiveMessageSpec = {
+            type: 'button',
+            bodyText: `✅ *Tu cita (${appt.reservationCode}) ha sido cancelada.*\n\nCuando desees agendar nuevamente, puedes hacerlo por aquí o en nuestra web:\n${webUrl}`,
+            buttons: [
+              { id: 'MENU_BOOK', title: '📅 Nueva reserva' },
+              { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+            ],
+          }
+          await this.sendInteractive(businessId, cleanFrom, cancelledSpec, 'CANCEL_COMPLETED')
+          return {
+            handled: true,
+            replyText: cancelledSpec.bodyText,
+            interactiveSent: cancelledSpec,
+          }
+        }
+
+        // Reprogramar la cita seleccionada conservando sus servicios y barbero
+        if (
+          actionId.startsWith('APPT_RESCHEDULE:') ||
+          rawText === '1' ||
+          lowerText.includes('reprogramar')
+        ) {
           const currentAppt = await prisma.appointment.findUnique({
-            where: { id: conv.selectedAppointmentId! }
+            where: { id: activeApptId },
+            include: {
+              service: true,
+              barber: true,
+              business: { select: { id: true, name: true, slug: true } },
+            },
           })
 
           if (!currentAppt) {
-            return await this.returnToMainMenu(businessId, cleanFrom, conv.id, integration.business.name, integration.bookingEnabled)
+            return await this.returnToMainMenu({
+              businessId,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              businessName: displayBrandName,
+              branchSlug: targetBranch.slug,
+              bookingEnabled: integration.bookingEnabled,
+              branchName: selectedBranch?.name,
+              hasMultipleBranches,
+            })
           }
 
-          return await this.promptDateSelection(businessId, cleanFrom, conv.id, currentAppt.serviceId, currentAppt.barberId)
+          const fin = resolveAppointmentFinancials(currentAppt)
+          const apptServiceIds =
+            fin.meta.services && fin.meta.services.length > 0
+              ? fin.meta.services.map((s) => s.id)
+              : [currentAppt.serviceId]
+
+          return await this.promptDateSelection({
+            integrationBusinessId: businessId,
+            targetBusinessId: currentAppt.businessId,
+            targetBranchName: currentAppt.business.name,
+            targetBranchSlug: currentAppt.business.slug,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: apptServiceIds,
+            barberId: currentAppt.barberId,
+            offsetDays: 0,
+            currentMeta: {
+              ...currentMeta,
+              selectedBranchId: currentAppt.businessId,
+              branchName: currentAppt.business.name,
+              selectedServiceIds: apptServiceIds,
+              pendingCancelConfirmation: false,
+            },
+            prefixNotice: `🔄 *Reprogramando tu cita (${currentAppt.reservationCode})*\nServicios: *${fin.serviceNamesJoined || currentAppt.service.name}* · Barbero: *${currentAppt.barber.name}*`,
+          })
         }
 
-        const reply = `Por favor responde con *1* para reprogramar, *2* para cancelar la cita, o *0* para volver.`
-        await this.sendReply(businessId, cleanFrom, reply)
-        return { handled: true, replyText: reply }
+        if (rawText === '0' || ['atras', 'atrás', 'volver'].includes(lowerText)) {
+          return await this.handleViewAppointments({
+            businessId,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            branchIds: servedBranches.map((b) => b.id),
+            branchSlug: targetBranch.slug,
+            page: 0,
+          })
+        }
+
+        return await this.renderAppointmentDetails(
+          businessId,
+          cleanFrom,
+          conv.id,
+          activeApptId,
+          targetBranch.slug
+        )
       }
 
       default:
-        return await this.returnToMainMenu(businessId, cleanFrom, conv.id, integration.business.name, integration.bookingEnabled)
+        return await this.returnToMainMenu({
+          businessId,
+          customerPhone: cleanFrom,
+          convId: conv.id,
+          businessName: displayBrandName,
+          branchSlug: targetBranch.slug,
+          bookingEnabled: integration.bookingEnabled,
+          branchName: selectedBranch?.name,
+          hasMultipleBranches,
+        })
     }
   }
 
   /**
-   * Genera el menú principal con soporte para contexto de sede (Modalidad A, B y C)
+   * Envía el Menú Principal con Botones Nativos (1 sede) o Lista Interactiva (múltiples sedes)
+   * e incluye el enlace funcional a la página pública de reservas.
    */
-  private static async renderMainMenu(
-    businessName: string,
-    bookingEnabled: boolean,
-    branchName?: string,
+  private static async sendMainMenu(params: {
+    businessId: string
+    customerPhone: string
+    businessName: string
+    branchSlug: string
+    bookingEnabled: boolean
+    branchName?: string
     hasMultipleBranches?: boolean
-  ): Promise<string> {
-    const branchLine = branchName ? ` · Sede ${branchName}` : ''
-    let text = `💈 ¡Hola! Bienvenido a *${businessName}${branchLine}* 💈\n\n¿En qué te podemos ayudar hoy?\n1️⃣ 📅 Reservar cita ${bookingEnabled ? '' : '(En mantenimiento)'}\n2️⃣ 📋 Mis citas (Consultar / Reprogramar / Cancelar)\n3️⃣ 👤 Hablar con un asesor`
+    prefixNotice?: string
+  }) {
+    const {
+      businessId,
+      customerPhone,
+      businessName,
+      branchSlug,
+      bookingEnabled,
+      branchName,
+      hasMultipleBranches,
+      prefixNotice,
+    } = params
+
+    const webUrl = buildBookingWebUrl(branchSlug)
+    const branchSubtitle = branchName && hasMultipleBranches ? `\n📍 *Sede activa:* ${branchName}` : ''
+    const greetingBlock = `💈 ¡Hola! Bienvenido a *${businessName}*${branchSubtitle}\n\nSelecciona cómo deseas continuar o agenda directamente en nuestra web:\n🔗 ${webUrl}`
+    const bodyText = prefixNotice ? `${prefixNotice}\n\n${greetingBlock}` : greetingBlock
+
     if (hasMultipleBranches) {
-      text += `\n4️⃣ 🏢 Cambiar de Sede`
+      const spec: WhatsAppInteractiveMessageSpec = {
+        type: 'list',
+        headerText: businessName,
+        bodyText,
+        footerText: 'Selecciona una opción o responde con 1, 2, 3 o 4',
+        buttonText: 'Abrir menú',
+        sections: [
+          {
+            title: 'Atención y Reservas',
+            rows: [
+              {
+                id: 'MENU_BOOK',
+                title: '📅 Reservar cita',
+                description: bookingEnabled
+                  ? 'Elige servicios, barbero, fecha y hora'
+                  : 'Consultar enlace de reserva web',
+              },
+              {
+                id: 'MENU_MY_APPTS',
+                title: '📋 Mis citas',
+                description: 'Consultar, reprogramar o cancelar citas',
+              },
+              {
+                id: 'MENU_BRANCHES',
+                title: '🏢 Cambiar de sede',
+                description: branchName ? `Actual: ${branchName}` : 'Seleccionar otra sucursal',
+              },
+              {
+                id: 'MENU_ADVISOR',
+                title: '👤 Con un asesor',
+                description: 'Atención directa con nuestro equipo',
+              },
+            ],
+          },
+        ],
+      }
+
+      await this.sendInteractive(businessId, customerPhone, spec, 'MAIN_MENU_LIST')
+      return { handled: true, replyText: bodyText, interactiveSent: spec }
     }
-    text += `\n\n_Responde con el número de tu opción (1, 2, 3${hasMultipleBranches ? ' o 4' : ''})_`
-    return text
+
+    const spec: WhatsAppInteractiveMessageSpec = {
+      type: 'button',
+      headerText: businessName,
+      bodyText,
+      footerText: 'Toca un botón para continuar',
+      buttons: [
+        { id: 'MENU_BOOK', title: '📅 Reservar cita' },
+        { id: 'MENU_MY_APPTS', title: '📋 Mis citas' },
+        { id: 'MENU_ADVISOR', title: '👤 Con un asesor' },
+      ],
+    }
+
+    await this.sendInteractive(businessId, customerPhone, spec, 'MAIN_MENU_BUTTONS')
+    return { handled: true, replyText: bodyText, interactiveSent: spec }
   }
 
   /**
-   * Muestra las fechas disponibles para seleccionar
+   * Selección de sede mediante Lista Interactiva paginada
    */
-  private static async promptDateSelection(
-    businessId: string,
-    customerPhone: string,
-    convId: string,
-    serviceId: string,
-    barberId: string | null
-  ) {
-    const dates = WhatsAppAvailabilityHelper.getNextDates(5)
-    const dateMap: Record<string, string> = {}
+  private static async promptBranchSelection(params: {
+    businessId: string
+    customerPhone: string
+    convId: string
+    companyName: string
+    servedBranches: Array<{ id: string; name: string; slug: string; address?: string | null }>
+    currentMeta: ConversationSessionMeta
+    page: number
+    prefixNotice?: string
+  }) {
+    const {
+      businessId,
+      customerPhone,
+      convId,
+      companyName,
+      servedBranches,
+      currentMeta,
+      page,
+      prefixNotice,
+    } = params
 
-    let dateText = `📅 *Selecciona la fecha para tu cita:*\n\n`
-    dates.forEach((d, idx) => {
-      const num = (idx + 1).toString()
-      dateMap[num] = d.dateStr
-      dateText += `*${num}.* ${d.displayDate}\n`
+    const pageSize = 7
+    const totalPages = Math.max(1, Math.ceil(servedBranches.length / pageSize))
+    const safePage = Math.min(Math.max(0, page), totalPages - 1)
+    const slice = servedBranches.slice(safePage * pageSize, (safePage + 1) * pageSize)
+
+    const branchMap: Record<string, string> = {}
+    const branchRows: WhatsAppInteractiveListRow[] = slice.map((b, idx) => {
+      const num = String(idx + 1)
+      branchMap[num] = b.id
+      return {
+        id: `BRANCH_SEL:${b.id}`,
+        title: `📍 ${b.name}`,
+        description: b.address || 'Sucursal disponible para reservas',
+      }
     })
-    dateText += `\n*0.* Volver al menú\n\n_Escribe el número del día:_`
+
+    const navRows: WhatsAppInteractiveListRow[] = []
+    if (safePage + 1 < totalPages) {
+      navRows.push({
+        id: `BRANCH_PAGE:${safePage + 1}`,
+        title: '➡️ Más sedes',
+        description: 'Ver siguientes sucursales',
+      })
+    }
+    if (safePage > 0) {
+      navRows.push({
+        id: `BRANCH_PAGE:${safePage - 1}`,
+        title: '⬅️ Sedes anteriores',
+        description: 'Volver a la página previa',
+      })
+    }
+    navRows.push({
+      id: 'NAV_MAIN_MENU',
+      title: '🏠 Menú principal',
+      description: 'Volver al inicio',
+    })
+
+    await prisma.whatsAppConversation.update({
+      where: { id: convId },
+      data: {
+        state: 'MAIN_MENU',
+        metadata: {
+          ...currentMeta,
+          branchSelectionPending: true,
+          branchPage: safePage,
+          branchMap,
+        } as Prisma.InputJsonValue,
+      },
+    })
+
+    const baseBody = `🏢 *${companyName}*\nSelecciona la sede en la que deseas gestionar tu atención:`
+    const bodyText = prefixNotice ? `${prefixNotice}\n\n${baseBody}` : baseBody
+
+    const spec: WhatsAppInteractiveMessageSpec = {
+      type: 'list',
+      headerText: 'Seleccionar sede',
+      bodyText,
+      buttonText: 'Elegir sede',
+      sections: [
+        { title: 'Sedes disponibles', rows: branchRows },
+        { title: 'Navegación', rows: navRows },
+      ],
+    }
+
+    await this.sendInteractive(businessId, customerPhone, spec, 'BRANCH_LIST')
+    return { handled: true, replyText: bodyText, interactiveSent: spec }
+  }
+
+  /**
+   * Selección de servicios con soporte de Lista Interactiva paginada y Carrito Multi-Servicio
+   * (permite agregar y eliminar servicios libremente sin reiniciar la reserva).
+   */
+  private static async renderServicesStep(params: {
+    integrationBusinessId: string
+    targetBusinessId: string
+    targetBranchName: string
+    targetBranchSlug: string
+    customerPhone: string
+    convId: string
+    selectedServiceIds: string[]
+    browsingAdditional: boolean
+    page: number
+    currentMeta: ConversationSessionMeta
+    prefixNotice?: string
+  }) {
+    const {
+      integrationBusinessId,
+      targetBusinessId,
+      targetBranchName,
+      targetBranchSlug,
+      customerPhone,
+      convId,
+      selectedServiceIds,
+      browsingAdditional,
+      page,
+      currentMeta,
+      prefixNotice,
+    } = params
+
+    const allServices = await prisma.service.findMany({
+      where: { businessId: targetBusinessId, isActive: true },
+      orderBy: { price: 'asc' },
+    })
+
+    if (allServices.length === 0) {
+      const webUrl = buildBookingWebUrl(targetBranchSlug)
+      const spec: WhatsAppInteractiveMessageSpec = {
+        type: 'button',
+        bodyText: `ℹ️ No hay servicios activos configurados en *${targetBranchName}* en este momento.\n\n🔗 Web: ${webUrl}`,
+        buttons: [
+          { id: 'MENU_ADVISOR', title: '👤 Con un asesor' },
+          { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+        ],
+      }
+      await this.sendInteractive(integrationBusinessId, customerPhone, spec, 'NO_SERVICES')
+      return { handled: true, replyText: spec.bodyText, interactiveSent: spec }
+    }
+
+    const selectedServices = selectedServiceIds
+      .map((id) => allServices.find((s) => s.id === id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s))
+    const validSelectedIds = selectedServices.map((s) => s.id)
+    const unselectedServices = allServices.filter((s) => !validSelectedIds.includes(s.id))
+
+    // MODO A: Mostrar catálogo interactivo para elegir primer servicio o agregar uno adicional
+    if (validSelectedIds.length === 0 || (browsingAdditional && unselectedServices.length > 0)) {
+      const catalogSource = validSelectedIds.length > 0 ? unselectedServices : allServices
+      const pageSize = 7
+      const totalPages = Math.max(1, Math.ceil(catalogSource.length / pageSize))
+      const safePage = Math.min(Math.max(0, page), totalPages - 1)
+      const pageItems = catalogSource.slice(safePage * pageSize, (safePage + 1) * pageSize)
+
+      const serviceMap: Record<string, string> = {}
+      const serviceRows: WhatsAppInteractiveListRow[] = pageItems.map((s, idx) => {
+        const num = String(idx + 1)
+        serviceMap[num] = s.id
+        const priceFormatted = Number(s.price).toLocaleString('es-CO')
+        return {
+          id: `SVC_ADD:${s.id}`,
+          title: `✂️ ${s.name}`,
+          description: `$${priceFormatted} COP · ${s.duration} min · ${s.name}`,
+        }
+      })
+
+      const navRows: WhatsAppInteractiveListRow[] = []
+      if (safePage + 1 < totalPages) {
+        navRows.push({
+          id: `SVC_PAGE:${safePage + 1}`,
+          title: '➡️ Más servicios',
+          description: `Ver página ${safePage + 2} de ${totalPages}`,
+        })
+      }
+      if (safePage > 0) {
+        navRows.push({
+          id: `SVC_PAGE:${safePage - 1}`,
+          title: '⬅️ Página anterior',
+          description: 'Ver servicios previos',
+        })
+      }
+      if (validSelectedIds.length > 0) {
+        navRows.push({
+          id: 'SVC_VIEW_CART',
+          title: '↩️ Volver a mi lista',
+          description: `Mantener mis ${validSelectedIds.length} servicio(s) elegidos`,
+        })
+      } else {
+        navRows.push({
+          id: 'NAV_MAIN_MENU',
+          title: '🏠 Menú principal',
+          description: 'Cancelar y volver al inicio',
+        })
+      }
+
+      await prisma.whatsAppConversation.update({
+        where: { id: convId },
+        data: {
+          state: 'SELECTING_SERVICE',
+          selectedServiceId: validSelectedIds[0] || null,
+          metadata: {
+            ...currentMeta,
+            selectedBranchId: targetBusinessId,
+            branchName: targetBranchName,
+            selectedServiceIds: validSelectedIds,
+            browsingAdditionalServices: true,
+            servicePage: safePage,
+            services: serviceMap,
+          } as Prisma.InputJsonValue,
+        },
+      })
+
+      const currentSummary =
+        selectedServices.length > 0
+          ? `\n\n✅ *Ya seleccionados:* ${selectedServices.map((s) => s.name).join(' + ')}`
+          : ''
+
+      const baseBody =
+        validSelectedIds.length > 0
+          ? `➕ *Agregar otro servicio en ${targetBranchName}*${currentSummary}\n\nElige el servicio adicional que deseas sumar:`
+          : `💇‍♂️ *Servicios en ${targetBranchName}*\n\nToca el botón inferior para abrir el catálogo interactivo y elegir tu servicio:`
+      const bodyText = prefixNotice ? `${prefixNotice}\n\n${baseBody}` : baseBody
+
+      const spec: WhatsAppInteractiveMessageSpec = {
+        type: 'list',
+        headerText: targetBranchName,
+        bodyText,
+        footerText:
+          totalPages > 1
+            ? `Página ${safePage + 1} de ${totalPages} · También puedes enviar el #`
+            : 'Selecciona un servicio de la lista',
+        buttonText: validSelectedIds.length > 0 ? 'Agregar servicio' : 'Ver servicios',
+        sections: [
+          { title: 'Catálogo de servicios', rows: serviceRows },
+          { title: 'Navegación', rows: navRows },
+        ],
+      }
+
+      await this.sendInteractive(integrationBusinessId, customerPhone, spec, 'SERVICES_LIST')
+      return { handled: true, replyText: bodyText, interactiveSent: spec }
+    }
+
+    // MODO B: Carrito de servicios seleccionados (continuar, agregar otro o quitar alguno)
+    const totalPrice = selectedServices.reduce((acc, s) => acc + Number(s.price), 0)
+    const totalDuration = selectedServices.reduce((acc, s) => acc + Number(s.duration || 30), 0)
+
+    await prisma.whatsAppConversation.update({
+      where: { id: convId },
+      data: {
+        state: 'SELECTING_SERVICE',
+        selectedServiceId: validSelectedIds[0],
+        metadata: {
+          ...currentMeta,
+          selectedBranchId: targetBusinessId,
+          branchName: targetBranchName,
+          selectedServiceIds: validSelectedIds,
+          browsingAdditionalServices: false,
+          servicePage: 0,
+        } as Prisma.InputJsonValue,
+      },
+    })
+
+    const lines = selectedServices
+      .map((s) => `• *${s.name}* — $${Number(s.price).toLocaleString('es-CO')} (${s.duration} min)`)
+      .join('\n')
+
+    const cartBodyBase = `✂️ *Tu selección en ${targetBranchName}:*\n${lines}\n\n⏱️ *Duración total:* ${totalDuration} min\n💰 *Subtotal:* $${totalPrice.toLocaleString('es-CO')} COP\n\n¿Deseas continuar o ajustar tus servicios?`
+    const bodyText = prefixNotice ? `${prefixNotice}\n\n${cartBodyBase}` : cartBodyBase
+
+    // Si tiene 1 servicio elegido, botones rápidos ultra-directos (Continuar / Agregar otro / Cambiar)
+    if (selectedServices.length === 1) {
+      const buttons = [{ id: 'SVC_CONTINUE', title: '➡️ Continuar' }]
+      if (unselectedServices.length > 0) {
+        buttons.push({ id: 'SVC_ADD_MORE', title: '➕ Otro servicio' })
+      }
+      buttons.push({ id: 'SVC_RESET', title: '🔄 Cambiar servicio' })
+
+      const spec: WhatsAppInteractiveMessageSpec = {
+        type: 'button',
+        headerText: 'Servicios elegidos',
+        bodyText,
+        buttons,
+      }
+      await this.sendInteractive(integrationBusinessId, customerPhone, spec, 'SERVICE_CART_BUTTONS')
+      return { handled: true, replyText: bodyText, interactiveSent: spec }
+    }
+
+    // Si tiene 2 o más servicios elegidos, Lista Interactiva para Continuar, Agregar más o Eliminar cualquiera en 1 toque
+    const actionRows: WhatsAppInteractiveListRow[] = [
+      {
+        id: 'SVC_CONTINUE',
+        title: '➡️ Continuar reserva',
+        description: `${selectedServices.length} servicios · $${totalPrice.toLocaleString('es-CO')} COP (${totalDuration} min)`,
+      },
+    ]
+    if (unselectedServices.length > 0) {
+      actionRows.push({
+        id: 'SVC_ADD_MORE',
+        title: '➕ Agregar servicio',
+        description: 'Sumar otro servicio adicional a tu cita',
+      })
+    }
+
+    // Máximo presupuesto de filas para eliminación respetando tope de 10 filas de Meta
+    const maxRemoveRows = Math.max(1, 10 - actionRows.length - 1)
+    const removeRows: WhatsAppInteractiveListRow[] = selectedServices
+      .slice(0, maxRemoveRows)
+      .map((s) => ({
+        id: `SVC_REM:${s.id}`,
+        title: `🗑️ Quitar ${s.name}`,
+        description: `Retirar ${s.name} ($${Number(s.price).toLocaleString('es-CO')})`,
+      }))
+
+    const sections: WhatsAppInteractiveListSection[] = [
+      { title: 'Continuar o sumar', rows: actionRows },
+      { title: 'Eliminar un servicio', rows: removeRows },
+      {
+        title: 'Navegación',
+        rows: [
+          {
+            id: 'NAV_MAIN_MENU',
+            title: '🏠 Menú principal',
+            description: 'Cancelar y regresar al inicio',
+          },
+        ],
+      },
+    ]
+
+    const spec: WhatsAppInteractiveMessageSpec = {
+      type: 'list',
+      headerText: `${selectedServices.length} servicios elegidos`,
+      bodyText,
+      buttonText: 'Opciones de cita',
+      sections,
+    }
+
+    await this.sendInteractive(integrationBusinessId, customerPhone, spec, 'SERVICE_CART_LIST')
+    return { handled: true, replyText: bodyText, interactiveSent: spec }
+  }
+
+  /**
+   * Selección de barbero mediante Lista Interactiva paginada
+   */
+  private static async promptBarberSelection(params: {
+    integrationBusinessId: string
+    targetBusinessId: string
+    targetBranchName: string
+    targetBranchSlug: string
+    allowBarberSelection: boolean
+    customerPhone: string
+    convId: string
+    serviceIds: string[]
+    currentMeta: ConversationSessionMeta
+    page: number
+    forceShowEvenIfSkipped?: boolean
+    prefixNotice?: string
+  }) {
+    const {
+      integrationBusinessId,
+      targetBusinessId,
+      targetBranchName,
+      targetBranchSlug,
+      allowBarberSelection,
+      customerPhone,
+      convId,
+      serviceIds,
+      currentMeta,
+      page,
+      forceShowEvenIfSkipped = false,
+      prefixNotice,
+    } = params
+
+    const barbers = await prisma.barber.findMany({
+      where: { businessId: targetBusinessId, status: 'ACTIVE' },
+      orderBy: { name: 'asc' },
+    })
+
+    if (!allowBarberSelection || (barbers.length <= 1 && !forceShowEvenIfSkipped)) {
+      const autoBarberId = barbers.length === 1 ? barbers[0].id : null
+      return await this.promptDateSelection({
+        integrationBusinessId,
+        targetBusinessId,
+        targetBranchName,
+        targetBranchSlug,
+        customerPhone,
+        convId,
+        serviceIds,
+        barberId: autoBarberId,
+        offsetDays: 0,
+        currentMeta: {
+          ...currentMeta,
+          selectedServiceIds: serviceIds,
+          barberStepShown: false,
+        },
+      })
+    }
+
+    const pageSize = 6
+    const totalPages = Math.max(1, Math.ceil(barbers.length / pageSize))
+    const safePage = Math.min(Math.max(0, page), totalPages - 1)
+    const slice = barbers.slice(safePage * pageSize, (safePage + 1) * pageSize)
+
+    const barberMap: Record<string, string> = { '0': 'ANY' }
+    const barberRows: WhatsAppInteractiveListRow[] = [
+      {
+        id: 'BARBER_ANY',
+        title: '⚡ Cualquiera libre',
+        description: 'Asignar el primer profesional disponible (más horarios)',
+      },
+      ...slice.map((b, idx) => {
+        const num = String(idx + 1)
+        barberMap[num] = b.id
+        return {
+          id: `BARBER_SEL:${b.id}`,
+          title: `💈 ${b.name}`,
+          description: b.specialty || 'Barbero profesional disponible',
+        }
+      }),
+    ]
+
+    const navRows: WhatsAppInteractiveListRow[] = []
+    if (safePage + 1 < totalPages) {
+      navRows.push({
+        id: `BARBER_PAGE:${safePage + 1}`,
+        title: '➡️ Más barberos',
+        description: 'Ver más profesionales del equipo',
+      })
+    }
+    if (safePage > 0) {
+      navRows.push({
+        id: `BARBER_PAGE:${safePage - 1}`,
+        title: '⬅️ Barberos previos',
+        description: 'Volver a la página anterior',
+      })
+    }
+    navRows.push({
+      id: 'NAV_BACK_SERVICES',
+      title: '⬅️ Editar servicios',
+      description: 'Agregar o quitar servicios sin perder tu avance',
+    })
+
+    await prisma.whatsAppConversation.update({
+      where: { id: convId },
+      data: {
+        state: 'SELECTING_BARBER',
+        selectedServiceId: serviceIds[0],
+        metadata: {
+          ...currentMeta,
+          selectedBranchId: targetBusinessId,
+          branchName: targetBranchName,
+          selectedServiceIds: serviceIds,
+          barberStepShown: true,
+          barberPage: safePage,
+          barbers: barberMap,
+        } as Prisma.InputJsonValue,
+      },
+    })
+
+    const baseBody = `💈 *Profesionales en ${targetBranchName}*\nSelecciona con quién deseas agendar tu cita:`
+    const bodyText = prefixNotice ? `${prefixNotice}\n\n${baseBody}` : baseBody
+
+    const spec: WhatsAppInteractiveMessageSpec = {
+      type: 'list',
+      headerText: 'Elegir barbero',
+      bodyText,
+      footerText: 'Tu selección de servicios se mantiene guardada',
+      buttonText: 'Elegir barbero',
+      sections: [
+        { title: 'Equipo disponible', rows: barberRows },
+        { title: 'Navegación', rows: navRows },
+      ],
+    }
+
+    await this.sendInteractive(integrationBusinessId, customerPhone, spec, 'BARBER_LIST')
+    return { handled: true, replyText: bodyText, interactiveSent: spec }
+  }
+
+  /**
+   * Selección de fecha mediante Lista Interactiva de próximos días abiertos + opción de fecha personalizada
+   */
+  private static async promptDateSelection(params: {
+    integrationBusinessId: string
+    targetBusinessId: string
+    targetBranchName: string
+    targetBranchSlug: string
+    customerPhone: string
+    convId: string
+    serviceIds: string[]
+    barberId: string | null
+    offsetDays?: number
+    currentMeta?: ConversationSessionMeta
+    prefixNotice?: string
+  }) {
+    const {
+      integrationBusinessId,
+      targetBusinessId,
+      targetBranchName,
+      targetBranchSlug,
+      customerPhone,
+      convId,
+      serviceIds,
+      barberId,
+      offsetDays = 0,
+      prefixNotice,
+    } = params
 
     const convRecord = await prisma.whatsAppConversation.findUnique({
       where: { id: convId },
-      select: { metadata: true }
+      select: { metadata: true, selectedAppointmentId: true },
     })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const existingMeta = (convRecord?.metadata as Record<string, any>) || {}
+    const existingMeta: ConversationSessionMeta =
+      params.currentMeta ||
+      (((convRecord?.metadata as Record<string, unknown>) as ConversationSessionMeta) ?? {})
+
+    // Consultar días abiertos del negocio y cierres programados para sugerir fechas hábiles reales
+    const [businessPage, closures, services, barber] = await Promise.all([
+      prisma.businessPage.findUnique({
+        where: { businessId: targetBusinessId },
+        select: { businessHours: true },
+      }),
+      prisma.branchClosure.findMany({
+        where: {
+          businessId: targetBusinessId,
+          endDate: { gte: new Date(new Date().setHours(0, 0, 0, 0)) },
+        },
+      }),
+      prisma.service.findMany({
+        where: { id: { in: serviceIds } },
+      }),
+      barberId ? prisma.barber.findUnique({ where: { id: barberId } }) : Promise.resolve(null),
+    ])
+
+    const parsedSchedule = businessPage?.businessHours
+      ? parseSchedule(businessPage.businessHours)
+      : null
+
+    const openDates: Array<{ dateStr: string; shortTitle: string; longLabel: string }> = []
+    const baseNow = new Date()
+    let cursor = Math.max(0, offsetDays)
+    const maxLookahead = cursor + 21
+
+    while (openDates.length < 6 && cursor < maxLookahead) {
+      const candidate = new Date(baseNow)
+      candidate.setDate(baseNow.getDate() + cursor)
+      const dayOfWeek = candidate.getDay()
+      const daySched = parsedSchedule?.find((d) => d.dayIndex === dayOfWeek)
+      const isOpenBySchedule = !daySched || daySched.isOpen
+
+      const startDay = new Date(
+        candidate.getFullYear(),
+        candidate.getMonth(),
+        candidate.getDate(),
+        0,
+        0,
+        0
+      )
+      const endDay = new Date(
+        candidate.getFullYear(),
+        candidate.getMonth(),
+        candidate.getDate(),
+        23,
+        59,
+        59
+      )
+      const isClosedByHoliday = closures.some(
+        (c) => new Date(c.startDate) <= endDay && new Date(c.endDate) >= startDay
+      )
+
+      if (isOpenBySchedule && !isClosedByHoliday) {
+        const dateStr = `${candidate.getFullYear()}-${pad2(candidate.getMonth() + 1)}-${pad2(candidate.getDate())}`
+        const { shortTitle, longLabel } = formatReadableDateStr(dateStr)
+        openDates.push({ dateStr, shortTitle, longLabel })
+      }
+      cursor++
+    }
+
+    // Fallback en caso de horarios completamente cerrados en configuración
+    if (openDates.length === 0) {
+      const rawDates = WhatsAppAvailabilityHelper.getNextDates(6)
+      for (const rd of rawDates) {
+        const { shortTitle, longLabel } = formatReadableDateStr(rd.dateStr)
+        openDates.push({ dateStr: rd.dateStr, shortTitle, longLabel })
+      }
+    }
+
+    const dateMap: Record<string, string> = {}
+    const dateRows: WhatsAppInteractiveListRow[] = openDates.map((d, idx) => {
+      const num = String(idx + 1)
+      dateMap[num] = d.dateStr
+      return {
+        id: `DATE_SEL:${d.dateStr}`,
+        title: `📅 ${d.shortTitle}`,
+        description: d.longLabel,
+      }
+    })
+
+    const extraRows: WhatsAppInteractiveListRow[] = [
+      {
+        id: `DATE_MORE:${cursor}`,
+        title: '➡️ Ver más fechas',
+        description: 'Consultar disponibilidad en días siguientes',
+      },
+      {
+        id: 'DATE_CUSTOM',
+        title: '✍️ Otra fecha exacta',
+        description: 'Escribir un día específico (ej: 20/12)',
+      },
+    ]
+
+    if (offsetDays > 0) {
+      extraRows.push({
+        id: `DATE_MORE:${Math.max(0, offsetDays - 6)}`,
+        title: '⬅️ Fechas anteriores',
+        description: 'Volver a los días más cercanos',
+      })
+    }
+
+    const backRowId = convRecord?.selectedAppointmentId
+      ? `APPT_SEL:${convRecord.selectedAppointmentId}`
+      : existingMeta.barberStepShown
+      ? 'NAV_BACK_BARBER'
+      : 'NAV_BACK_SERVICES'
+
+    extraRows.push({
+      id: backRowId,
+      title: '⬅️ Paso anterior',
+      description: 'Retroceder conservando tu selección',
+    })
 
     await prisma.whatsAppConversation.update({
       where: { id: convId },
       data: {
         state: 'SELECTING_DATE',
-        selectedServiceId: serviceId,
+        selectedServiceId: serviceIds[0],
         selectedBarberId: barberId,
         metadata: {
           ...existingMeta,
-          dates: dateMap
-        }
-      }
+          selectedBranchId: targetBusinessId,
+          branchName: targetBranchName,
+          selectedServiceIds: serviceIds,
+          dateOffsetDays: offsetDays,
+          awaitingCustomDate: false,
+          dates: dateMap,
+        } as Prisma.InputJsonValue,
+      },
     })
 
-    await this.sendReply(businessId, customerPhone, dateText)
-    return { handled: true, replyText: dateText }
+    const svcSummary =
+      services.length > 0
+        ? services.map((s) => s.name).join(' + ')
+        : 'Servicio seleccionado'
+    const barberLabel = barber?.name || 'Cualquiera disponible'
+    const webUrl = buildBookingWebUrl(targetBranchSlug)
+
+    const baseBody = `📅 *Selecciona la fecha para tu cita*\n\n✂️ *Servicios:* ${svcSummary}\n💈 *Barbero:* ${barberLabel}\n🔗 *Agenda web:* ${webUrl}`
+    const bodyText = prefixNotice ? `${prefixNotice}\n\n${baseBody}` : baseBody
+
+    const spec: WhatsAppInteractiveMessageSpec = {
+      type: 'list',
+      headerText: 'Elegir fecha',
+      bodyText,
+      footerText: 'También puedes escribir una fecha (ej: 15/12)',
+      buttonText: 'Elegir fecha',
+      sections: [
+        { title: 'Próximos días abiertos', rows: dateRows },
+        { title: 'Más opciones', rows: extraRows.slice(0, 10 - dateRows.length) },
+      ],
+    }
+
+    await this.sendInteractive(integrationBusinessId, customerPhone, spec, 'DATE_LIST')
+    return { handled: true, replyText: bodyText, interactiveSent: spec }
   }
 
   /**
-   * Consulta las citas activas del cliente en las sedes correspondientes
+   * Muestra los horarios disponibles reales mediante Lista Interactiva Paginada (máx 10 filas Meta).
+   * Si esa fecha no tiene disponibilidad, conserva intactos los servicios y barbero y ofrece elegir otra fecha.
    */
-  private static async handleViewAppointments(
-    businessId: string,
-    customerPhone: string,
-    convId: string,
-    branchIds: string[] = [businessId]
-  ) {
+  private static async promptTimeSelection(params: {
+    integrationBusinessId: string
+    targetBusinessId: string
+    targetBranchName: string
+    targetBranchSlug: string
+    customerPhone: string
+    convId: string
+    serviceIds: string[]
+    barberId: string | null
+    chosenDate: string
+    excludeAppointmentId?: string | null
+    page: number
+    currentMeta: ConversationSessionMeta
+    prefixNotice?: string
+  }) {
+    const {
+      integrationBusinessId,
+      targetBusinessId,
+      targetBranchName,
+      targetBranchSlug,
+      customerPhone,
+      convId,
+      serviceIds,
+      barberId,
+      chosenDate,
+      excludeAppointmentId,
+      page,
+      currentMeta,
+      prefixNotice,
+    } = params
+
+    const services = await prisma.service.findMany({
+      where: { id: { in: serviceIds }, isActive: true },
+    })
+    const totalDuration =
+      services.reduce((sum, s) => sum + Number(s.duration || 30), 0) || 30
+
+    const slots = await WhatsAppAvailabilityHelper.getAvailableSlots({
+      businessId: targetBusinessId,
+      serviceId: serviceIds[0],
+      barberId,
+      dateStr: chosenDate,
+      customDurationMinutes: totalDuration,
+      excludeAppointmentId,
+    })
+
+    const { longLabel, shortTitle } = formatReadableDateStr(chosenDate)
+
+    // Si no hay horarios en ese día, NUNCA reiniciar la reserva: mantener servicios y barbero y ofrecer otra fecha
+    if (slots.length === 0) {
+      return await this.promptDateSelection({
+        integrationBusinessId,
+        targetBusinessId,
+        targetBranchName,
+        targetBranchSlug,
+        customerPhone,
+        convId,
+        serviceIds,
+        barberId,
+        offsetDays: currentMeta.dateOffsetDays || 0,
+        currentMeta,
+        prefixNotice: `😔 *Sin turnos libres para el ${longLabel}* en ${targetBranchName}.\n\nHemos conservado tus servicios${barberId ? ' y tu barbero' : ''}. Elige otra fecha disponible:`,
+      })
+    }
+
+    // Presupuesto estricto de filas Meta (<= 10 filas totales incluyendo navegación)
+    const pageSize = slots.length <= 9 ? 9 : 7
+    const totalPages = Math.max(1, Math.ceil(slots.length / pageSize))
+    const safePage = Math.min(Math.max(0, page), totalPages - 1)
+    const pageSlots = slots.slice(safePage * pageSize, (safePage + 1) * pageSize)
+
+    const slotMap: Record<string, { timeStr: string; barberId: string; displayTime: string }> = {}
+    const slotRows: WhatsAppInteractiveListRow[] = pageSlots.map((slot, idx) => {
+      const num = String(idx + 1)
+      slotMap[num] = {
+        timeStr: slot.timeStr,
+        barberId: slot.barberId,
+        displayTime: slot.displayTime,
+      }
+      return {
+        id: `SLOT_SEL:${slot.timeStr}|${slot.barberId}`,
+        title: `⏰ ${slot.displayTime}`,
+        description: `Con ${slot.barberName} · ${totalDuration} min`,
+      }
+    })
+
+    const navRows: WhatsAppInteractiveListRow[] = []
+    if (safePage + 1 < totalPages) {
+      navRows.push({
+        id: `SLOT_PAGE:${safePage + 1}`,
+        title: '➡️ Más horarios',
+        description: `Ver turnos siguientes (${safePage + 2}/${totalPages})`,
+      })
+    }
+    if (safePage > 0) {
+      navRows.push({
+        id: `SLOT_PAGE:${safePage - 1}`,
+        title: '⬅️ Horarios previos',
+        description: 'Volver a los turnos más temprano',
+      })
+    }
+    navRows.push({
+      id: 'NAV_BACK_DATE',
+      title: '📅 Cambiar fecha',
+      description: 'Elegir otro día conservando tus servicios',
+    })
+
+    await prisma.whatsAppConversation.update({
+      where: { id: convId },
+      data: {
+        state: 'SELECTING_TIME',
+        selectedServiceId: serviceIds[0],
+        selectedBarberId: barberId,
+        selectedDate: chosenDate,
+        metadata: {
+          ...currentMeta,
+          selectedBranchId: targetBusinessId,
+          branchName: targetBranchName,
+          selectedServiceIds: serviceIds,
+          slotPage: safePage,
+          slots: slotMap,
+        } as Prisma.InputJsonValue,
+      },
+    })
+
+    const baseBody = `⏰ *Horarios disponibles (${shortTitle})*\n📍 *Sede:* ${targetBranchName}\n⏱️ *Duración:* ${totalDuration} min (${slots.length} turnos libres)`
+    const bodyText = prefixNotice ? `${prefixNotice}\n\n${baseBody}` : baseBody
+
+    const spec: WhatsAppInteractiveMessageSpec = {
+      type: 'list',
+      headerText: shortTitle,
+      bodyText,
+      footerText:
+        totalPages > 1
+          ? `Página ${safePage + 1} de ${totalPages} · Toca para elegir hora`
+          : 'Selecciona el horario que prefieras',
+      buttonText: 'Ver horarios',
+      sections: [
+        { title: 'Turnos disponibles', rows: slotRows },
+        { title: 'Opciones', rows: navRows },
+      ],
+    }
+
+    await this.sendInteractive(integrationBusinessId, customerPhone, spec, 'TIME_SLOTS_LIST')
+    return { handled: true, replyText: bodyText, interactiveSent: spec }
+  }
+
+  /**
+   * Renderiza el Resumen de Reserva con Botones Nativos de Confirmación, Modificación y Cancelación
+   */
+  private static async renderBookingSummary(params: {
+    integrationBusinessId: string
+    targetBranch: {
+      id: string
+      name: string
+      slug: string
+      address?: string | null
+      depositEnabled?: boolean
+      depositType?: string | null
+      depositPercentage?: number | null
+      depositFixedAmount?: unknown
+      depositInstructions?: string | null
+    }
+    customerPhone: string
+    convId: string
+    serviceIds: string[]
+    chosenDate: string
+    chosenSlot: { timeStr: string; barberId: string; displayTime: string }
+    isReschedule: boolean
+    currentMeta: ConversationSessionMeta
+    prefixNotice?: string
+  }) {
+    const {
+      integrationBusinessId,
+      targetBranch,
+      customerPhone,
+      convId,
+      serviceIds,
+      chosenDate,
+      chosenSlot,
+      isReschedule,
+      currentMeta,
+      prefixNotice,
+    } = params
+
+    const [dbServices, barber] = await Promise.all([
+      prisma.service.findMany({ where: { id: { in: serviceIds } } }),
+      chosenSlot.barberId
+        ? prisma.barber.findUnique({ where: { id: chosenSlot.barberId } })
+        : Promise.resolve(null),
+    ])
+
+    const orderedServices = serviceIds
+      .map((id) => dbServices.find((s) => s.id === id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s))
+
+    const totalPrice = orderedServices.reduce((sum, s) => sum + Number(s.price), 0)
+    const totalDuration = orderedServices.reduce((sum, s) => sum + Number(s.duration || 30), 0)
+    const serviceNames = orderedServices.map((s) => s.name).join(' + ')
+    const { longLabel } = formatReadableDateStr(chosenDate)
+
+    const depositCfg = parseBusinessDepositConfig(targetBranch)
+    const { depositRequired, remainingBalance } = calculateDepositAmount(totalPrice, depositCfg)
+    const methodsSummary =
+      !isReschedule && depositCfg.depositEnabled && depositRequired > 0
+        ? formatPaymentMethodsSummary(depositCfg)
+        : ''
+
+    let depositBlock = ''
+    if (!isReschedule && depositCfg.depositEnabled && depositRequired > 0) {
+      depositBlock = `\n💳 *Anticipo requerido:* $${depositRequired.toLocaleString('es-CO')} COP\n💵 *Saldo en barbería:* $${remainingBalance.toLocaleString('es-CO')} COP${
+        methodsSummary ? `\n\n📌 *Medios de pago:*\n${methodsSummary}` : ''
+      }`
+    }
+
+    const webUrl = buildBookingWebUrl(targetBranch.slug)
+    const headerTitle = isReschedule ? 'Confirmar reprogramación' : 'Resumen de tu reserva'
+
+    const summaryCore = `📋 *${isReschedule ? 'Resumen de Reprogramación' : 'Resumen de tu Reserva'}*
+───────────────────
+💈 *Barbería:* ${targetBranch.name}${targetBranch.address ? `\n📍 *Dirección:* ${targetBranch.address}` : ''}
+✂️ *Servicios:* ${serviceNames} (${totalDuration} min)
+👤 *Barbero:* ${barber?.name || 'Asignado automáticamente'}
+📅 *Fecha:* ${longLabel}
+⏰ *Hora:* ${chosenSlot.displayTime}
+💰 *Total:* $${totalPrice.toLocaleString('es-CO')} COP${depositBlock}
+───────────────────
+🔗 *Web:* ${webUrl}`
+
+    const bodyText = prefixNotice ? `${prefixNotice}\n\n${summaryCore}` : summaryCore
+
+    await prisma.whatsAppConversation.update({
+      where: { id: convId },
+      data: {
+        state: 'CONFIRMING_BOOKING',
+        selectedServiceId: serviceIds[0],
+        selectedTime: chosenSlot.timeStr,
+        selectedBarberId: chosenSlot.barberId,
+        selectedDate: chosenDate,
+        metadata: {
+          ...currentMeta,
+          selectedBranchId: targetBranch.id,
+          branchName: targetBranch.name,
+          selectedServiceIds: serviceIds,
+          confirmedSlot: chosenSlot,
+          editingStepMenuOpen: false,
+        } as Prisma.InputJsonValue,
+      },
+    })
+
+    const spec: WhatsAppInteractiveMessageSpec = {
+      type: 'button',
+      headerText: headerTitle,
+      bodyText,
+      footerText: 'Confirma o modifica cualquier paso sin perder datos',
+      buttons: [
+        { id: 'BOOK_CONFIRM', title: '✅ Confirmar cita' },
+        { id: 'BOOK_EDIT', title: '✏️ Modificar datos' },
+        { id: 'BOOK_CANCEL', title: '❌ Cancelar' },
+      ],
+    }
+
+    await this.sendInteractive(integrationBusinessId, customerPhone, spec, 'BOOKING_SUMMARY_CONFIRM')
+    return { handled: true, replyText: bodyText, interactiveSent: spec }
+  }
+
+  /**
+   * Consulta las citas activas del cliente mediante Lista Interactiva o Botones de acción
+   */
+  private static async handleViewAppointments(params: {
+    businessId: string
+    customerPhone: string
+    convId: string
+    branchIds: string[]
+    branchSlug: string
+    page: number
+    prefixNotice?: string
+  }) {
+    const { businessId, customerPhone, convId, branchIds, branchSlug, page, prefixNotice } = params
     const now = new Date()
     const { cleanPhone, last10Digits } = normalizeCustomerPhone(customerPhone)
+
     const appointments = await prisma.appointment.findMany({
       where: {
         businessId: { in: branchIds },
@@ -923,55 +3096,90 @@ export class WhatsAppConversationEngine {
           OR: [
             { phone: cleanPhone },
             { phone: customerPhone },
-            ...(last10Digits.length === 10
-              ? [{ phone: { endsWith: last10Digits } }]
-              : []),
+            ...(last10Digits.length === 10 ? [{ phone: { endsWith: last10Digits } }] : []),
           ],
         },
         status: { in: ['PENDING', 'CONFIRMED'] },
-        date: { gte: now }
+        date: { gte: now },
       },
       include: {
         service: true,
         barber: true,
         payment: true,
-        business: { select: { id: true, name: true, slug: true, address: true } }
+        business: { select: { id: true, name: true, slug: true, address: true } },
       },
-      orderBy: { date: 'asc' }
+      orderBy: { date: 'asc' },
     })
 
     if (appointments.length === 0) {
-      const reply = `📋 No tienes citas activas programadas en este momento.\n\n¿Deseas agendar una nueva cita? Responde *1* para comenzar o *menu* para volver.`
-      await this.sendReply(businessId, customerPhone, reply)
-      return { handled: true, replyText: reply }
+      const webUrl = buildBookingWebUrl(branchSlug)
+      const spec: WhatsAppInteractiveMessageSpec = {
+        type: 'button',
+        bodyText: `📋 No tienes citas activas programadas en este momento.\n\n¿Deseas agendar una nueva cita por aquí o en nuestra web?\n🔗 ${webUrl}`,
+        buttons: [
+          { id: 'MENU_BOOK', title: '📅 Reservar cita' },
+          { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+        ],
+      }
+      await this.sendInteractive(businessId, customerPhone, spec, 'NO_ACTIVE_APPOINTMENTS')
+      return { handled: true, replyText: spec.bodyText, interactiveSent: spec }
     }
 
+    // Si solo tiene 1 cita activa, llevarlo directo al panel interactivo de esa cita para ahorrarle clics
+    if (appointments.length === 1 && !prefixNotice) {
+      return await this.renderAppointmentDetails(
+        businessId,
+        customerPhone,
+        convId,
+        appointments[0].id,
+        appointments[0].business.slug
+      )
+    }
+
+    const pageSize = 7
+    const totalPages = Math.max(1, Math.ceil(appointments.length / pageSize))
+    const safePage = Math.min(Math.max(0, page), totalPages - 1)
+    const slice = appointments.slice(safePage * pageSize, (safePage + 1) * pageSize)
+
     const apptMap: Record<string, string> = {}
-    let listText = `📋 *Tus Citas Programadas:*\n\n`
-    appointments.forEach((appt, idx) => {
-      const num = (idx + 1).toString()
+    const apptRows: WhatsAppInteractiveListRow[] = slice.map((appt, idx) => {
+      const num = String(idx + 1)
       apptMap[num] = appt.id
       const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(new Date(appt.date))
       const fin = resolveAppointmentFinancials(appt)
-      const branchNotice = branchIds.length > 1 ? `\n   📍 Sede: *${appt.business.name}*` : ''
-      const depositNotice =
-        fin.depositRequired > 0
-          ? fin.isDepositApproved
-            ? `\n   ✅ Anticipo verificado · Saldo: $${fin.remainingBalance.toLocaleString('es-CO')}`
-            : fin.depositStatus === 'PROOF_SUBMITTED'
-            ? `\n   ⏳ Comprobante en verificación`
-            : `\n   💳 Anticipo pendiente: $${fin.depositRequired.toLocaleString('es-CO')}`
-          : ''
-      listText += `*${num}.* ${fin.serviceNamesJoined || appt.service.name} con ${appt.barber.name}${branchNotice}\n   🗓️ ${formattedDate} — ⏰ ${formattedTime}\n   🔖 Código: ${appt.reservationCode}${depositNotice}\n\n`
+      return {
+        id: `APPT_SEL:${appt.id}`,
+        title: `🗓️ ${formattedTime} · ${appt.reservationCode}`,
+        description: `${fin.serviceNamesJoined || appt.service.name} con ${appt.barber.name} (${formattedDate})`,
+      }
     })
-    listText += `*0.* Volver al menú\n\n_Escribe el número de la cita que deseas gestionar:_`
+
+    const navRows: WhatsAppInteractiveListRow[] = []
+    if (safePage + 1 < totalPages) {
+      navRows.push({
+        id: `APPT_PAGE:${safePage + 1}`,
+        title: '➡️ Más citas',
+        description: 'Ver citas posteriores',
+      })
+    }
+    if (safePage > 0) {
+      navRows.push({
+        id: `APPT_PAGE:${safePage - 1}`,
+        title: '⬅️ Citas anteriores',
+        description: 'Volver a las citas más próximas',
+      })
+    }
+    navRows.push({
+      id: 'NAV_MAIN_MENU',
+      title: '🏠 Menú principal',
+      description: 'Volver al menú de inicio',
+    })
 
     const convRecord = await prisma.whatsAppConversation.findUnique({
       where: { id: convId },
-      select: { metadata: true }
+      select: { metadata: true },
     })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const existingMeta = (convRecord?.metadata as Record<string, any>) || {}
+    const existingMeta = ((convRecord?.metadata as Record<string, unknown>) || {}) as ConversationSessionMeta
 
     await prisma.whatsAppConversation.update({
       where: { id: convId },
@@ -979,22 +3187,132 @@ export class WhatsAppConversationEngine {
         state: 'VIEWING_APPOINTMENTS',
         metadata: {
           ...existingMeta,
-          appointments: apptMap
-        }
-      }
+          apptPage: safePage,
+          appointments: apptMap,
+        } as Prisma.InputJsonValue,
+      },
     })
 
-    await this.sendReply(businessId, customerPhone, listText)
-    return { handled: true, replyText: listText }
+    const baseBody = `📋 *Tienes ${appointments.length} citas activas programadas.*\nSelecciona cuál deseas consultar, reprogramar o cancelar:`
+    const bodyText = prefixNotice ? `${prefixNotice}\n\n${baseBody}` : baseBody
+
+    const spec: WhatsAppInteractiveMessageSpec = {
+      type: 'list',
+      headerText: 'Mis citas activas',
+      bodyText,
+      buttonText: 'Elegir cita',
+      sections: [
+        { title: 'Citas programadas', rows: apptRows },
+        { title: 'Navegación', rows: navRows },
+      ],
+    }
+
+    await this.sendInteractive(businessId, customerPhone, spec, 'APPOINTMENTS_LIST')
+    return { handled: true, replyText: bodyText, interactiveSent: spec }
   }
 
   /**
-   * Transfiere la conversación a un asesor humano y detiene el bot
+   * Muestra el detalle de una cita activa con Botones Nativos para Reprogramar o Cancelar
+   */
+  private static async renderAppointmentDetails(
+    businessId: string,
+    customerPhone: string,
+    convId: string,
+    appointmentId: string,
+    fallbackSlug: string,
+    prefixNotice?: string
+  ) {
+    const appt = await prisma.appointment.findUnique({
+      where: { id: appointmentId },
+      include: {
+        service: true,
+        barber: true,
+        payment: true,
+        business: { select: { id: true, name: true, slug: true, address: true } },
+      },
+    })
+
+    if (!appt) {
+      const spec: WhatsAppInteractiveMessageSpec = {
+        type: 'button',
+        bodyText: 'ℹ️ No encontramos esa cita activa.',
+        buttons: [
+          { id: 'MENU_BOOK', title: '📅 Reservar cita' },
+          { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+        ],
+      }
+      await this.sendInteractive(businessId, customerPhone, spec, 'APPOINTMENT_NOT_FOUND')
+      return { handled: true, replyText: spec.bodyText, interactiveSent: spec }
+    }
+
+    const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(new Date(appt.date))
+    const fin = resolveAppointmentFinancials(appt)
+    const webUrl = buildBookingWebUrl(appt.business.slug || fallbackSlug, appt.reservationCode)
+
+    const depositNotice =
+      fin.depositRequired > 0
+        ? fin.isDepositApproved
+          ? `\n✅ *Anticipo verificado* · Saldo: $${fin.remainingBalance.toLocaleString('es-CO')} COP`
+          : fin.depositStatus === 'PROOF_SUBMITTED'
+          ? `\n⏳ *Comprobante en verificación*`
+          : `\n💳 *Anticipo pendiente:* $${fin.depositRequired.toLocaleString('es-CO')} COP`
+        : ''
+
+    const detailCore = `📋 *Detalle de tu Cita*
+───────────────────
+💈 *Sede:* ${appt.business.name}${appt.business.address ? ` (${appt.business.address})` : ''}
+✂️ *Servicios:* ${fin.serviceNamesJoined || appt.service.name}
+👤 *Barbero:* ${appt.barber.name}
+📅 *Fecha:* ${formattedDate}
+⏰ *Hora:* ${formattedTime}
+💰 *Total:* $${fin.totalPrice.toLocaleString('es-CO')} COP${depositNotice}
+🔖 *Código:* ${appt.reservationCode}
+───────────────────
+🔗 *Gestionar en web:* ${webUrl}`
+
+    const bodyText = prefixNotice ? `${prefixNotice}\n\n${detailCore}` : detailCore
+
+    const convRecord = await prisma.whatsAppConversation.findUnique({
+      where: { id: convId },
+      select: { metadata: true },
+    })
+    const existingMeta = ((convRecord?.metadata as Record<string, unknown>) || {}) as ConversationSessionMeta
+
+    await prisma.whatsAppConversation.update({
+      where: { id: convId },
+      data: {
+        state: 'CONFIRMING_CANCEL',
+        selectedAppointmentId: appt.id,
+        metadata: {
+          ...existingMeta,
+          pendingCancelConfirmation: false,
+        } as Prisma.InputJsonValue,
+      },
+    })
+
+    const spec: WhatsAppInteractiveMessageSpec = {
+      type: 'button',
+      headerText: `Cita ${appt.reservationCode}`,
+      bodyText,
+      buttons: [
+        { id: `APPT_RESCHEDULE:${appt.id}`, title: '🔄 Reprogramar' },
+        { id: `APPT_CANCEL_REQ:${appt.id}`, title: '❌ Cancelar cita' },
+        { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+      ],
+    }
+
+    await this.sendInteractive(businessId, customerPhone, spec, 'APPOINTMENT_ACTIONS')
+    return { handled: true, replyText: bodyText, interactiveSent: spec }
+  }
+
+  /**
+   * Transfiere la conversación a un asesor humano con botón nativo para volver al asistente cuando desee
    */
   private static async handleTransferToAdvisor(
     businessId: string,
     customerPhone: string,
     convId: string,
+    branchSlug: string,
     customAdvisorMessage?: string | null,
     reason?: 'reprogramar' | 'asesor'
   ) {
@@ -1004,43 +3322,59 @@ export class WhatsAppConversationEngine {
         isBotActive: false,
         isHumanAgent: true,
         state: 'HUMAN_AGENT',
-        lastActivityAt: new Date()
-      }
+        lastActivityAt: new Date(),
+      },
     })
 
-    const reply = customAdvisorMessage || (
-      reason === 'reprogramar'
-        ? `🔄 *Solicitud de Reprogramación Recibida.*\n\nHemos pausado las respuestas automáticas. Un miembro del equipo te contactará directamente por aquí para ayudarte a reprogramar tu cita a la fecha y hora que prefieras.\n\n_Escribe *menu* para volver al asistente automático cuando desees._`
-        : `👤 *Has sido transferido a un asesor de nuestro equipo.*
+    const webUrl = buildBookingWebUrl(branchSlug)
+    const bodyText =
+      customAdvisorMessage ||
+      (reason === 'reprogramar'
+        ? `🔄 *Solicitud de atención personalizada*\n\nUn miembro del equipo te escribirá por aquí en breve para ayudarte.\n\n🔗 También puedes gestionar tu reserva en:\n${webUrl}`
+        : `👤 *Te hemos comunicado con un asesor de la barbería.*\n\nHemos pausado el asistente automático para que un integrante de nuestro equipo te atienda personalmente.\n\n🔗 Agenda web disponible 24/7:\n${webUrl}`)
 
-Hemos pausado las respuestas automáticas para esta conversación. Un miembro de la barbería te responderá directamente en breve.
+    const spec: WhatsAppInteractiveMessageSpec = {
+      type: 'button',
+      bodyText,
+      footerText: 'Toca el botón si deseas volver al asistente automático',
+      buttons: [{ id: 'NAV_MAIN_MENU', title: '🤖 Volver al menú' }],
+    }
 
-_Si deseas reactivar el asistente automático en cualquier momento, solo escribe *menu* o *bot*._`
-    )
-
-    await this.sendReply(businessId, customerPhone, reply)
-    return { handled: true, replyText: reply }
+    await this.sendInteractive(businessId, customerPhone, spec, 'HUMAN_ADVISOR_TRANSFER')
+    return { handled: true, replyText: bodyText, interactiveSent: spec }
   }
 
   /**
-   * Resetea la conversación al menú principal preservando el contexto de sede
+   * Regresa al menú principal conservando la sede activa
    */
-  private static async returnToMainMenu(
-    businessId: string,
-    customerPhone: string,
-    convId: string,
-    businessName: string,
-    bookingEnabled: boolean,
-    prefixMsg?: string,
-    branchName?: string,
+  private static async returnToMainMenu(params: {
+    businessId: string
+    customerPhone: string
+    convId: string
+    businessName: string
+    branchSlug: string
+    bookingEnabled: boolean
+    prefixMsg?: string
+    branchName?: string
     hasMultipleBranches?: boolean
-  ) {
+  }) {
+    const {
+      businessId,
+      customerPhone,
+      convId,
+      businessName,
+      branchSlug,
+      bookingEnabled,
+      prefixMsg,
+      branchName,
+      hasMultipleBranches,
+    } = params
+
     const convRecord = await prisma.whatsAppConversation.findUnique({
       where: { id: convId },
-      select: { metadata: true }
+      select: { metadata: true },
     })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const existingMeta = (convRecord?.metadata as Record<string, any>) || {}
+    const existingMeta = ((convRecord?.metadata as Record<string, unknown>) || {}) as ConversationSessionMeta
 
     await prisma.whatsAppConversation.update({
       where: { id: convId },
@@ -1051,32 +3385,41 @@ _Si deseas reactivar el asistente automático en cualquier momento, solo escribe
         selectedDate: null,
         selectedTime: null,
         selectedAppointmentId: null,
-        metadata: existingMeta.selectedBranchId ? {
-          selectedBranchId: existingMeta.selectedBranchId,
-          branchName: existingMeta.branchName
-        } : undefined
-      }
+        metadata: existingMeta.selectedBranchId
+          ? {
+              selectedBranchId: existingMeta.selectedBranchId,
+              branchName: existingMeta.branchName,
+            }
+          : undefined,
+      },
     })
 
-    const menu = await this.renderMainMenu(
+    return await this.sendMainMenu({
+      businessId,
+      customerPhone,
       businessName,
+      branchSlug,
       bookingEnabled,
-      branchName || existingMeta.branchName,
-      hasMultipleBranches
-    )
-    const reply = prefixMsg ? `${prefixMsg}\n\n${menu}` : menu
-    await this.sendReply(businessId, customerPhone, reply)
-    return { handled: true, replyText: reply }
+      branchName: branchName || existingMeta.branchName || undefined,
+      hasMultipleBranches,
+      prefixNotice: prefixMsg,
+    })
   }
 
   /**
-   * Envia la respuesta al cliente usando WhatsAppService
+   * Envía un mensaje interactivo oficial mediante WhatsAppService
    */
-  private static async sendReply(businessId: string, to: string, text: string) {
-    await WhatsAppService.sendDirectMessage({
+  private static async sendInteractive(
+    businessId: string,
+    to: string,
+    interactive: WhatsAppInteractiveMessageSpec,
+    tag?: string
+  ) {
+    await WhatsAppService.sendInteractiveMessage({
       businessId,
       to,
-      text
+      interactive,
+      tag,
     })
   }
 }

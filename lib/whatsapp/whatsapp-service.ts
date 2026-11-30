@@ -1,7 +1,7 @@
 import { getPublicPageUrl } from '@/lib/url'
 import { prisma } from '../prisma'
 import { MetaCloudProvider } from './meta-provider'
-import { WhatsAppSendResult } from './types'
+import { WhatsAppInteractiveMessageSpec, WhatsAppSendResult } from './types'
 import { resolveAppointmentFinancials } from '@/lib/booking/booking-metadata'
 import { safeDecryptToken } from '@/lib/crypto'
 import {
@@ -153,7 +153,7 @@ export class WhatsAppService {
       const conversation = await prisma.whatsAppConversation.findFirst({
         where: {
           businessId,
-          customerPhone: normalized,
+          clientPhone: normalized,
         },
         select: {
           lastCustomerMessageAt: true,
@@ -289,7 +289,7 @@ export class WhatsAppService {
         // Meta rechazaría con código 131047. Bloqueamos el intento fallido para proteger la reputación WABA.
         const errorMsg = `No se puede enviar ${tag}: La plantilla ${templateName} no está aprobada en Meta y el usuario está fuera de la ventana de 24h.`
         console.warn(`[WhatsAppService] ${errorMsg}`)
-        
+
         await prisma.whatsAppMessageLog.create({
           data: {
             businessId,
@@ -418,6 +418,95 @@ export class WhatsAppService {
     } catch (err: unknown) {
       console.error('Error en sendDirectMessage:', err)
       const error = err instanceof Error ? err.message : 'Error al enviar mensaje'
+      return { success: false, error }
+    }
+  }
+
+  /**
+   * Envía un mensaje interactivo oficial de Meta Cloud API (`button`, `list` o `cta_url`)
+   * registrando la trazabilidad completa en `whatsAppMessageLog`.
+   */
+  static async sendInteractiveMessage({
+    businessId,
+    to,
+    interactive,
+    appointmentId,
+    tag
+  }: {
+    businessId: string
+    to: string
+    interactive: WhatsAppInteractiveMessageSpec
+    appointmentId?: string
+    tag?: string
+  }): Promise<WhatsAppSendResult> {
+    try {
+      const normalizedTo = this.normalizePhoneNumber(to)
+      if (!normalizedTo) {
+        return { success: false, error: 'Número de teléfono de destinatario inválido' }
+      }
+
+      const integration = await this.resolveIntegration(businessId)
+      if (!integration || !integration.isEnabled) {
+        return { success: false, error: 'La integración de WhatsApp no está activada en este negocio' }
+      }
+
+      if (integration.provider !== 'META') {
+        return { success: false, error: 'El proveedor configurado debe ser META' }
+      }
+
+      if (!integration.metaPhoneNumberId || !integration.metaAccessToken) {
+        return { success: false, error: 'Faltan credenciales de Meta Cloud API (Phone Number ID o Access Token)' }
+      }
+
+      const decryptedAccessToken = safeDecryptToken(integration.metaAccessToken)
+      if (!decryptedAccessToken) {
+        return { success: false, error: 'No se pudo descifrar el Access Token de Meta' }
+      }
+
+      const result = await MetaCloudProvider.sendInteractiveMessage({
+        phoneNumberId: integration.metaPhoneNumberId,
+        accessToken: decryptedAccessToken,
+        to: normalizedTo,
+        interactive
+      })
+
+      let summarySuffix = ''
+      if (interactive.type === 'button') {
+        summarySuffix = `\n[Botones: ${interactive.buttons.map((b) => b.title).join(' | ')}]`
+      } else if (interactive.type === 'list') {
+        const rowTitles = interactive.sections.flatMap((s) => s.rows.map((r) => r.title))
+        summarySuffix = `\n[Lista "${interactive.buttonText}": ${rowTitles.join(' | ')}]`
+      } else if (interactive.type === 'cta_url') {
+        summarySuffix = `\n[Enlace CTA: ${interactive.displayText} -> ${interactive.url}]`
+      }
+
+      await prisma.whatsAppMessageLog.create({
+        data: {
+          businessId,
+          integrationId: integration.id,
+          appointmentId: appointmentId || null,
+          direction: 'OUTBOUND',
+          status: result.success ? 'SENT' : 'FAILED',
+          provider: 'META',
+          from: integration.phoneNumber || 'BARBEROS',
+          to: normalizedTo,
+          messageBody: `${interactive.bodyText}${summarySuffix}`,
+          errorDetails: result.error || null,
+          sentAt: result.success ? new Date() : null,
+          rawPayload: {
+            tag: tag || `INTERACTIVE_${interactive.type.toUpperCase()}`,
+            mode: 'INTERACTIVE',
+            interactiveType: interactive.type,
+            metaMessageId: result.messageId || null,
+            ...(result.rawResponse ? { raw: result.rawResponse } : {})
+          }
+        }
+      })
+
+      return result
+    } catch (err: unknown) {
+      console.error('Error en sendInteractiveMessage:', err)
+      const error = err instanceof Error ? err.message : 'Error al enviar mensaje interactivo'
       return { success: false, error }
     }
   }
@@ -600,13 +689,17 @@ ${reservationUrl}`
             reservationCode: appt.reservationCode
           })
 
-          this.sendDirectMessage({
-            businessId: appt.businessId,
-            to: businessPhone,
-            text: businessAlertBody,
-            appointmentId: appt.id,
-            tag: 'BUSINESS_NEW_BOOKING_ALERT'
-          }).catch((err) => console.error('Error notificando nueva cita al negocio:', err))
+          try {
+            await this.sendDirectMessage({
+              businessId: appt.businessId,
+              to: businessPhone,
+              text: businessAlertBody,
+              appointmentId: appt.id,
+              tag: 'BUSINESS_NEW_BOOKING_ALERT'
+            })
+          } catch (err) {
+            console.error('Error notificando nueva cita al negocio:', err)
+          }
         }
       }
 
@@ -1094,15 +1187,15 @@ ${reservationUrl}`
       // Actualizar o crear conversación y refrescar lastCustomerMessageAt
       await prisma.whatsAppConversation.upsert({
         where: {
-          businessId_customerPhone: {
+          businessId_clientPhone: {
             businessId: business.id,
-            customerPhone: from
+            clientPhone: from
           }
         },
         create: {
           businessId: business.id,
-          customerPhone: from,
-          state: 'IDLE',
+          clientPhone: from,
+          status: 'IDLE',
           lastCustomerMessageAt: new Date()
         },
         update: {

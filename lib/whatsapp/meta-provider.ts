@@ -1,7 +1,196 @@
-import { WhatsAppSendResult } from './types'
+import { WhatsAppInteractiveMessageSpec, WhatsAppSendResult } from './types'
 import qrcode from 'qrcode'
 
 export class MetaCloudProvider {
+  /**
+   * Trunca texto respetando estrictamente los límites de Meta Cloud API sin cortar pares subrogados UTF-16 ni ZWJ.
+   */
+  static truncateSafe(input: string, maxLength: number, singleLine = true): string {
+    const normalized = singleLine
+      ? (input || '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim()
+      : (input || '').trim()
+
+    if (normalized.length <= maxLength) {
+      return normalized
+    }
+
+    if (maxLength <= 1) {
+      return normalized.slice(0, Math.max(0, maxLength))
+    }
+
+    const limit = maxLength - 1
+    let cut = normalized.slice(0, limit)
+
+    // Evitar partir un par subrogado UTF-16 por la mitad
+    const lastCode = cut.charCodeAt(cut.length - 1)
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+      cut = cut.slice(0, -1)
+    }
+
+    // Limpiar Zero-Width Joiners o selectores de variación colgantes al final
+    cut = cut.replace(/[\u200d\ufe0f]+$/g, '').trimEnd()
+    return `${cut}…`
+  }
+
+  /**
+   * Construye y valida el objeto `interactive` oficial de Meta Cloud API v22.0
+   * garantizando cumplimiento estricto de todos los límites de botones, listas, títulos y descripciones.
+   */
+  static buildInteractivePayload(spec: WhatsAppInteractiveMessageSpec): Record<string, unknown> {
+    const bodyText = this.truncateSafe(spec.bodyText || 'Selecciona una opción:', 1024, false)
+    const header = spec.headerText?.trim()
+      ? {
+          type: 'text',
+          text: this.truncateSafe(spec.headerText, 60, true)
+        }
+      : undefined
+    const footer = spec.footerText?.trim()
+      ? {
+          text: this.truncateSafe(spec.footerText, 60, true)
+        }
+      : undefined
+
+    if (spec.type === 'button') {
+      const usedIds = new Set<string>()
+      const usedTitles = new Set<string>()
+
+      const validButtons = spec.buttons
+        .filter((b) => b && b.id?.trim() && b.title?.trim())
+        .slice(0, 3)
+        .map((b, idx) => {
+          let id = this.truncateSafe(b.id, 256, true)
+          if (usedIds.has(id)) {
+            id = this.truncateSafe(`${id}_${idx + 1}`, 256, true)
+          }
+          usedIds.add(id)
+
+          let title = this.truncateSafe(b.title, 20, true)
+          if (usedTitles.has(title.toLowerCase())) {
+            const suffix = ` ${idx + 1}`
+            const base = this.truncateSafe(b.title, Math.max(1, 20 - suffix.length), true)
+            title = `${base}${suffix}`
+          }
+          usedTitles.add(title.toLowerCase())
+
+          return {
+            type: 'reply',
+            reply: {
+              id,
+              title
+            }
+          }
+        })
+
+      if (validButtons.length === 0) {
+        throw new Error('Se requiere al menos 1 botón válido para interactive.button')
+      }
+
+      return {
+        type: 'button',
+        ...(header ? { header } : {}),
+        body: { text: bodyText },
+        ...(footer ? { footer } : {}),
+        action: {
+          buttons: validButtons
+        }
+      }
+    }
+
+    if (spec.type === 'list') {
+      const buttonLabel = this.truncateSafe(spec.buttonText || 'Ver opciones', 20, true)
+      const usedRowIds = new Set<string>()
+      const usedRowTitles = new Set<string>()
+      let remainingRowsBudget = 10
+
+      const sanitizedSections: Array<{
+        title?: string
+        rows: Array<{ id: string; title: string; description?: string }>
+      }> = []
+
+      for (const section of spec.sections.slice(0, 10)) {
+        if (remainingRowsBudget <= 0) break
+        const validRows: Array<{ id: string; title: string; description?: string }> = []
+
+        for (const row of section.rows) {
+          if (remainingRowsBudget <= 0) break
+          if (!row?.id?.trim() || !row?.title?.trim()) continue
+
+          let rowId = this.truncateSafe(row.id, 200, true)
+          if (usedRowIds.has(rowId)) {
+            rowId = this.truncateSafe(`${rowId}_${usedRowIds.size + 1}`, 200, true)
+          }
+          usedRowIds.add(rowId)
+
+          let rowTitle = this.truncateSafe(row.title, 24, true)
+          if (usedRowTitles.has(rowTitle.toLowerCase())) {
+            const suffix = ` (${usedRowTitles.size + 1})`
+            const base = this.truncateSafe(row.title, Math.max(1, 24 - suffix.length), true)
+            rowTitle = `${base}${suffix}`
+          }
+          usedRowTitles.add(rowTitle.toLowerCase())
+
+          const rowDesc = row.description?.trim()
+            ? this.truncateSafe(row.description, 72, true)
+            : undefined
+
+          validRows.push({
+            id: rowId,
+            title: rowTitle,
+            ...(rowDesc ? { description: rowDesc } : {})
+          })
+          remainingRowsBudget--
+        }
+
+        if (validRows.length > 0) {
+          sanitizedSections.push({
+            ...(section.title?.trim()
+              ? { title: this.truncateSafe(section.title, 24, true) }
+              : {}),
+            rows: validRows
+          })
+        }
+      }
+
+      if (sanitizedSections.length === 0) {
+        throw new Error('Se requiere al menos 1 fila válida para interactive.list')
+      }
+
+      // Si hay más de 1 sección, Meta exige que todas las secciones tengan `title`
+      if (sanitizedSections.length > 1) {
+        sanitizedSections.forEach((sec, i) => {
+          if (!sec.title) {
+            sec.title = `Opciones ${i + 1}`
+          }
+        })
+      }
+
+      return {
+        type: 'list',
+        ...(header ? { header } : {}),
+        body: { text: bodyText },
+        ...(footer ? { footer } : {}),
+        action: {
+          button: buttonLabel,
+          sections: sanitizedSections
+        }
+      }
+    }
+
+    // spec.type === 'cta_url'
+    return {
+      type: 'cta_url',
+      ...(header ? { header } : {}),
+      body: { text: bodyText },
+      ...(footer ? { footer } : {}),
+      action: {
+        name: 'cta_url',
+        parameters: {
+          display_text: this.truncateSafe(spec.displayText || 'Abrir enlace', 20, true),
+          url: spec.url.trim()
+        }
+      }
+    }
+  }
   /**
    * Limpia el número de teléfono al formato requerido por Meta (E.164 sin signo + ni caracteres no numéricos)
    */
@@ -254,6 +443,73 @@ export class MetaCloudProvider {
       }
     } catch (err: unknown) {
       console.error('Error enviando mensaje por Meta API:', err)
+      const error = err instanceof Error ? err.message : 'Error inesperado de conexión con Meta'
+      return { success: false, error }
+    }
+  }
+
+  /**
+   * Envía un mensaje interactivo nativo oficial de Meta Cloud API v22.0
+   * Soporta `button` (botones de respuesta), `list` (listas interactivas) y `cta_url` (botón de enlace).
+   */
+  static async sendInteractiveMessage({
+    phoneNumberId,
+    accessToken,
+    to,
+    interactive
+  }: {
+    phoneNumberId: string
+    accessToken: string
+    to: string
+    interactive: WhatsAppInteractiveMessageSpec
+  }): Promise<WhatsAppSendResult> {
+    try {
+      const recipient = this.cleanPhoneNumber(to)
+      if (!recipient) {
+        return { success: false, error: 'Número de destinatario inválido' }
+      }
+
+      const interactiveObject = this.buildInteractivePayload(interactive)
+      const url = `https://graph.facebook.com/v22.0/${phoneNumberId}/messages`
+
+      const payload = {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: recipient,
+        type: 'interactive',
+        interactive: interactiveObject
+      }
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        const errorMsg = this.formatMetaError(data?.error)
+        console.error('Meta Cloud Interactive API Error:', data)
+        return {
+          success: false,
+          error: errorMsg,
+          rawResponse: data
+        }
+      }
+
+      const messageId = data?.messages?.[0]?.id
+
+      return {
+        success: true,
+        messageId,
+        rawResponse: data
+      }
+    } catch (err: unknown) {
+      console.error('Error enviando mensaje interactivo por Meta API:', err)
       const error = err instanceof Error ? err.message : 'Error inesperado de conexión con Meta'
       return { success: false, error }
     }

@@ -981,8 +981,9 @@ export async function rescheduleCentralizedBooking(params: {
   newDate: Date | string
   newBarberId?: string | null
   newServiceId?: string | null
+  newServiceIds?: string[] | null
 }) {
-  const { appointmentId, businessId, newDate, newBarberId, newServiceId } = params
+  const { appointmentId, businessId, newDate, newBarberId, newServiceId, newServiceIds } = params
 
   await expireStaleHoldsForBusiness(businessId)
 
@@ -1006,8 +1007,45 @@ export async function rescheduleCentralizedBooking(params: {
     throw new BookingEngineError('Nueva fecha inválida.', 400, 'INVALID_DATE')
   }
 
+  const requestedServiceIds =
+    Array.isArray(newServiceIds) && newServiceIds.length > 0
+      ? Array.from(new Set(newServiceIds.filter(Boolean)))
+      : null
+
   const targetBarberId = newBarberId || currentAppt.barberId
-  const targetServiceId = newServiceId || currentAppt.serviceId
+  const targetServiceId = requestedServiceIds?.[0] || newServiceId || currentAppt.serviceId
+
+  let updatedNotesWithMeta: string | undefined = undefined
+  let customMultiServiceDuration: number | null = null
+
+  if (requestedServiceIds && requestedServiceIds.length > 0) {
+    const dbServices = await prisma.service.findMany({
+      where: { id: { in: requestedServiceIds }, businessId, isActive: true },
+    })
+    if (dbServices.length !== requestedServiceIds.length) {
+      throw new BookingEngineError('Uno o más servicios seleccionados no son válidos.', 400, 'INVALID_SERVICE')
+    }
+    const orderedServices = requestedServiceIds
+      .map((id) => dbServices.find((s) => s.id === id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s))
+    const bookedServices: BookedServiceItem[] = orderedServices.map((s) => ({
+      id: s.id,
+      name: s.name,
+      price: Number(s.price),
+      duration: Number(s.duration || 30),
+    }))
+    const totalPrice = bookedServices.reduce((sum, s) => sum + s.price, 0)
+    const totalDuration = bookedServices.reduce((sum, s) => sum + s.duration, 0)
+    customMultiServiceDuration = totalDuration
+
+    const { cleanNotes, meta } = parseAppointmentNotesAndMeta(currentAppt.notes)
+    updatedNotesWithMeta = serializeAppointmentNotesWithMeta(cleanNotes, {
+      ...meta,
+      services: bookedServices,
+      totalPrice,
+      totalDuration,
+    })
+  }
 
   const service =
     targetServiceId === currentAppt.serviceId
@@ -1027,7 +1065,7 @@ export async function rescheduleCentralizedBooking(params: {
     throw new BookingEngineError('El barbero seleccionado no es válido.', 400, 'INVALID_BARBER')
   }
 
-  const duration = getEffectiveAppointmentDuration(currentAppt)
+  const duration = customMultiServiceDuration ?? getEffectiveAppointmentDuration(currentAppt)
   const targetEnd = new Date(targetDate.getTime() + duration * 60 * 1000)
   const year = targetDate.getFullYear()
   const month = targetDate.getMonth()
@@ -1140,6 +1178,7 @@ export async function rescheduleCentralizedBooking(params: {
         date: targetDate,
         barberId: targetBarberId,
         serviceId: targetServiceId,
+        ...(updatedNotesWithMeta !== undefined ? { notes: updatedNotesWithMeta } : {}),
         status: currentAppt.depositPaid ? 'CONFIRMED' : currentAppt.status === 'CANCELLED' ? 'PENDING' : currentAppt.status,
       },
       include: {
