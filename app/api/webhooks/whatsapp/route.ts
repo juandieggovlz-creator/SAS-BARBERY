@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { WhatsAppConversationEngine } from '@/lib/whatsapp/conversation-engine'
+import { MetaCloudProvider } from '@/lib/whatsapp/meta-provider'
 import { canUseWhatsApp } from '@/lib/commercial-permissions'
 import crypto from 'crypto'
 
@@ -80,22 +81,42 @@ export async function POST(request: Request) {
 
     // ── Validación de Firma Criptográfica HMAC SHA-256
     if (body.object === 'whatsapp_business_account') {
-      if (metaAppSecret) {
-        if (!metaSignature) {
-          console.warn('[Meta Webhook] Firma HMAC ausente en cabecera x-hub-signature-256')
-          return NextResponse.json({ error: 'Firma HMAC ausente' }, { status: 401 })
+      if (metaSignature) {
+        let isHmacValid = false
+
+        if (metaAppSecret) {
+          const hmac = crypto.createHmac('sha256', metaAppSecret)
+          hmac.update(rawBody)
+          const expectedSignature = `sha256=${hmac.digest('hex')}`
+          if (metaSignature === expectedSignature) {
+            isHmacValid = true
+          }
         }
 
-        const hmac = crypto.createHmac('sha256', metaAppSecret)
-        hmac.update(rawBody)
-        const expectedSignature = `sha256=${hmac.digest('hex')}`
+        // Multitenant fallback: verificar con secrets de integraciones conectadas si no coincide el global
+        if (!isHmacValid) {
+          const tenantIntegrations = await prisma.whatsAppIntegration.findMany({
+            where: { isEnabled: true, metaAppSecret: { not: null } },
+            select: { metaAppSecret: true }
+          })
+          for (const it of tenantIntegrations) {
+            if (it.metaAppSecret) {
+              const hmac = crypto.createHmac('sha256', it.metaAppSecret)
+              hmac.update(rawBody)
+              if (metaSignature === `sha256=${hmac.digest('hex')}`) {
+                isHmacValid = true
+                break
+              }
+            }
+          }
+        }
 
-        if (metaSignature !== expectedSignature) {
-          console.warn('[Meta Webhook] Firma HMAC inválida')
+        if (!isHmacValid && metaAppSecret) {
+          console.warn('[Meta Webhook] Firma HMAC inválida — no coincide con claves registradas')
           return NextResponse.json({ error: 'Firma HMAC inválida' }, { status: 401 })
         }
       } else {
-        console.warn('[Meta Webhook] META_APP_SECRET no configurado en variables de entorno — procesando webhook de Meta')
+        console.warn('[Meta Webhook] Cabecera x-hub-signature-256 no presente')
       }
 
       // Procesar entradas del webhook
@@ -158,21 +179,103 @@ export async function POST(request: Request) {
 
               if (metaMsgId) {
                 let mappedStatus: 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | null = null
-                if (newStatus === 'delivered') mappedStatus = 'DELIVERED'
+                if (newStatus === 'sent') mappedStatus = 'SENT'
+                else if (newStatus === 'delivered') mappedStatus = 'DELIVERED'
                 else if (newStatus === 'read') mappedStatus = 'READ'
                 else if (newStatus === 'failed') mappedStatus = 'FAILED'
 
                 if (mappedStatus) {
                   try {
-                    await prisma.whatsAppMessageLog.updateMany({
+                    // 1. Localizar el mensaje exacto mediante su wamid en rawPayload
+                    let targetLog = await prisma.whatsAppMessageLog.findFirst({
                       where: {
-                        to: recipientId ? { contains: recipientId.replace(/\D/g, '') } : undefined,
-                        createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }
-                      },
-                      data: {
-                        status: mappedStatus
+                        rawPayload: {
+                          path: ['metaMessageId'],
+                          equals: metaMsgId
+                        }
                       }
                     })
+
+                    // Fallback 1: Buscar en raw.messages[0].id
+                    if (!targetLog) {
+                      targetLog = await prisma.whatsAppMessageLog.findFirst({
+                        where: {
+                          rawPayload: {
+                            path: ['raw', 'messages', '0', 'id'],
+                            equals: metaMsgId
+                          }
+                        }
+                      })
+                    }
+
+                    // Fallback 2: Buscar el último mensaje saliente al destinatario
+                    if (!targetLog && recipientId) {
+                      const cleanRecipient = recipientId.replace(/\D/g, '')
+                      targetLog = await prisma.whatsAppMessageLog.findFirst({
+                        where: {
+                          to: { contains: cleanRecipient },
+                          direction: 'OUTBOUND',
+                          createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }
+                        },
+                        orderBy: { createdAt: 'desc' }
+                      })
+                    }
+
+                    if (targetLog) {
+                      const existingPayload = (targetLog.rawPayload as Record<string, any>) || {}
+
+                      if (mappedStatus === 'FAILED') {
+                        const firstError = status.errors?.[0]
+                        const errorMsg = firstError
+                          ? MetaCloudProvider.formatMetaError(firstError)
+                          : 'Meta reportó fallo en la entrega en el dispositivo de destino'
+
+                        console.warn(`[Meta Webhook] Mensaje ${metaMsgId} marcado como FAILED:`, errorMsg)
+
+                        await prisma.whatsAppMessageLog.update({
+                          where: { id: targetLog.id },
+                          data: {
+                            status: 'FAILED',
+                            errorDetails: errorMsg,
+                            rawPayload: {
+                              ...existingPayload,
+                              metaMessageId: metaMsgId,
+                              metaStatusEvent: status,
+                              metaError: firstError || null
+                            }
+                          }
+                        })
+                      } else {
+                        // Jerarquía de estados: PENDING (0) -> SENT (1) -> DELIVERED (2) -> READ (3)
+                        const statusWeights: Record<string, number> = {
+                          PENDING: 0,
+                          SENT: 1,
+                          DELIVERED: 2,
+                          READ: 3,
+                          FAILED: 0 // Si antes falló y ahora llega confirmación, se permite actualizar
+                        }
+
+                        const currentWeight = statusWeights[targetLog.status] ?? 0
+                        const newWeight = statusWeights[mappedStatus] ?? 0
+
+                        if (newWeight >= currentWeight || targetLog.status === 'FAILED') {
+                          await prisma.whatsAppMessageLog.update({
+                            where: { id: targetLog.id },
+                            data: {
+                              status: mappedStatus,
+                              errorDetails: mappedStatus === 'DELIVERED' || mappedStatus === 'READ' ? null : targetLog.errorDetails,
+                              rawPayload: {
+                                ...existingPayload,
+                                metaMessageId: metaMsgId,
+                                metaStatusEvent: status
+                              }
+                            }
+                          })
+                        }
+                      }
+                    } else {
+                      console.log(`[Meta Webhook] Mensaje de estado recibido para wamid no encontrado localmente: ${metaMsgId} (${newStatus})`)
+                    }
                   } catch (statusErr) {
                     console.warn('[Meta Webhook] Error al actualizar estado de entrega:', statusErr)
                   }
@@ -272,7 +375,33 @@ export async function POST(request: Request) {
 
                 if (!cleanFrom) continue
 
-                // 1. Refrescar la ventana de 24 horas del cliente
+                // 1. Registrar mensaje entrante en la auditoría del negocio
+                try {
+                  await prisma.whatsAppMessageLog.create({
+                    data: {
+                      businessId: integration.businessId,
+                      integrationId: integration.id,
+                      direction: 'INBOUND',
+                      status: 'DELIVERED',
+                      provider: 'META',
+                      from: cleanFrom,
+                      to: integration.phoneNumber || displayPhoneNumber || 'BARBEROS',
+                      messageBody: messageText || (buttonText ? `[Botón: ${buttonText}]` : '[Mensaje interactivo de cliente]'),
+                      sentAt: new Date(),
+                      rawPayload: {
+                        metaMessageId: messageId,
+                        senderName,
+                        messageType: message.type,
+                        buttonPayload: buttonPayload || null,
+                        raw: message
+                      }
+                    }
+                  })
+                } catch (logErr) {
+                  console.warn('[Meta Webhook] Error registrando mensaje entrante en whatsAppMessageLog:', logErr)
+                }
+
+                // 2. Refrescar la ventana de 24 horas del cliente
                 await prisma.whatsAppConversation.upsert({
                   where: {
                     businessId_customerPhone: {
@@ -431,6 +560,35 @@ export async function POST(request: Request) {
                   const { WhatsAppService } = await import('@/lib/whatsapp/whatsapp-service')
                   const { getPublicPageUrl } = await import('@/lib/url')
                   const bookingUrl = getPublicPageUrl(integration.business.slug)
+
+                  // Manejo de botones en mensajes de prueba de conexión
+                  if (buttonPayload === 'CONFIRM_TEST') {
+                    await WhatsAppService.sendDirectMessage({
+                      businessId: integration.businessId,
+                      to: cleanFrom,
+                      text: `✅ ¡Confirmación recibida exitosamente! La prueba de botones interactivos de WhatsApp para *${integration.business.name}* está funcionando al 100%.`,
+                      tag: 'BUTTON_TEST_CONFIRM'
+                    })
+                    continue
+                  }
+                  if (buttonPayload === 'RESCHEDULE_TEST') {
+                    await WhatsAppService.sendDirectMessage({
+                      businessId: integration.businessId,
+                      to: cleanFrom,
+                      text: `🔄 ¡Solicitud de reprogramación recibida! El botón interactivo de WhatsApp está funcionando correctamente en *${integration.business.name}*.`,
+                      tag: 'BUTTON_TEST_RESCHEDULE'
+                    })
+                    continue
+                  }
+                  if (buttonPayload === 'CANCEL_TEST') {
+                    await WhatsAppService.sendDirectMessage({
+                      businessId: integration.businessId,
+                      to: cleanFrom,
+                      text: `❌ ¡Solicitud de cancelación recibida! El botón interactivo de WhatsApp está funcionando correctamente en *${integration.business.name}*.`,
+                      tag: 'BUTTON_TEST_CANCEL'
+                    })
+                    continue
+                  }
 
                   // A) Botón: "Sí, asistiré"
                   if (buttonPayload.startsWith('CONFIRM_')) {
@@ -613,15 +771,19 @@ export async function POST(request: Request) {
                   }
                 }
 
-                // 4. Procesar mensaje con el ConversationEngine si está habilitado por plan
+                // 5. Procesar mensaje con el ConversationEngine si está habilitado por plan
                 if (cleanFrom && messageText && allowedByPlan) {
-                  WhatsAppConversationEngine.handleMessage({
-                    from: cleanFrom,
-                    text: messageText,
-                    businessId: integration.businessId,
-                    messageId,
-                    senderName
-                  }).catch(e => console.error('[Meta Webhook] Error procesando mensaje en ConversationEngine:', e))
+                  try {
+                    await WhatsAppConversationEngine.handleMessage({
+                      from: cleanFrom,
+                      text: messageText,
+                      businessId: integration.businessId,
+                      messageId,
+                      senderName
+                    })
+                  } catch (engineErr) {
+                    console.error('[Meta Webhook] Error procesando mensaje en ConversationEngine:', engineErr)
+                  }
                 }
               }
             }

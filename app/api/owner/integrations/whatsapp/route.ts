@@ -108,15 +108,18 @@ export async function GET(request: Request) {
     const recentLogs = await prisma.whatsAppMessageLog.findMany({
       where: { businessId },
       orderBy: { createdAt: 'desc' },
-      take: 15,
+      take: 30,
       select: {
         id: true,
         to: true,
+        from: true,
         status: true,
         messageBody: true,
         errorDetails: true,
         direction: true,
-        createdAt: true
+        sentAt: true,
+        createdAt: true,
+        rawPayload: true
       }
     })
 
@@ -371,10 +374,25 @@ export async function PATCH(request: Request) {
       }
     })
 
-    // Sincronización automática de plantillas en segundo plano al conectar credenciales de Meta
+    // Suscripción de Webhook en WABA y sincronización automática de plantillas al conectar credenciales de Meta
     if (updated.isEnabled && updated.metaWabaId && updated.metaAccessToken) {
       const decryptedToken = safeDecryptToken(updated.metaAccessToken)
       if (decryptedToken) {
+        // 1. Suscribir la App a la WABA en Meta Graph API
+        import('@/lib/whatsapp/meta-provider')
+          .then(({ MetaCloudProvider }) => {
+            MetaCloudProvider.subscribeAppToWaba({
+              wabaId: String(updated.metaWabaId).trim(),
+              accessToken: decryptedToken
+            })
+              .then(subRes => {
+                console.log(`[AutoSub WABA] Suscripción de WABA ${updated.metaWabaId} a Webhook: ${subRes.success ? 'EXITOSA' : subRes.error}`)
+              })
+              .catch(err => console.warn('[AutoSub WABA] Error suscribiendo app a WABA:', err))
+          })
+          .catch(() => {})
+
+        // 2. Crear y sincronizar plantillas oficiales en Meta
         import('@/lib/whatsapp/meta-template-manager')
           .then(({ MetaTemplateManager }) => {
             MetaTemplateManager.ensureAndSyncTemplates({

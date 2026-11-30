@@ -110,7 +110,9 @@ interface WhatsAppData {
     to: string
     messageBody: string
     errorDetails: string | null
+    sentAt?: string | null
     createdAt: string
+    rawPayload?: any
   }[]
   defaultTemplates?: {
     confirm: string
@@ -289,7 +291,9 @@ export default function WhatsAppIntegrationSettings() {
 
   // Testing
   const [testPhone, setTestPhone] = useState('')
+  const [testMode, setTestMode] = useState<'template' | 'text'>('template')
   const [testSending, setTestSending] = useState(false)
+  const [selectedLogForDetail, setSelectedLogForDetail] = useState<any | null>(null)
 
   // Meta WhatsApp Form State
   const [metaSavingOnly, setMetaSavingOnly] = useState(false)
@@ -863,18 +867,18 @@ export default function WhatsAppIntegrationSettings() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           to: testPhone,
-          text: `💈 *Prueba de BarberOS WhatsApp*\n\n¡Felicidades! La conexión de WhatsApp está activa y respondiendo correctamente.\n\n⏰ Fecha: ${new Date().toLocaleDateString('es-CO')} ${new Date().toLocaleTimeString('es-CO')}`
+          mode: testMode
         })
       })
 
       const resData = await res.json()
       if (res.ok && resData.success) {
-        toast.success('¡Mensaje de prueba enviado con éxito a WhatsApp! 📲')
+        toast.success(resData.message || 'Mensaje aceptado por Meta. Revisa el historial de auditoría.', { duration: 7000 })
         setShowTestModal(false)
-        setTestPhone('')
+        setActiveTab('logs')
         await fetchConfig()
       } else {
-        toast.error(resData.error || 'Fallo al enviar mensaje de prueba')
+        toast.error(resData.error || 'Fallo al enviar mensaje de prueba', { duration: 9000 })
       }
     } catch {
       toast.error('Error al conectar con el servidor')
@@ -2116,49 +2120,89 @@ export default function WhatsAppIntegrationSettings() {
                   <thead className="bg-zinc-100 dark:bg-zinc-800/60 text-zinc-500 uppercase font-black tracking-wider text-[10px]">
                     <tr>
                       <th className="p-3">Flujo / Dirección</th>
-                      <th className="p-3">Estado</th>
-                      <th className="p-3">Destinatario</th>
+                      <th className="p-3">Estado de Entrega</th>
+                      <th className="p-3">Contacto</th>
                       <th className="p-3">Mensaje</th>
                       <th className="p-3">Fecha y Hora</th>
+                      <th className="p-3 text-right">Acción</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/60 font-sans">
-                    {data.recentLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30">
-                        <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            log.direction === 'OUTBOUND' ? 'bg-blue-500/10 text-blue-500' : 'bg-purple-500/10 text-purple-500'
-                          }`}>
-                            {log.direction === 'OUTBOUND' ? 'Saliente' : 'Entrante'}
-                          </span>
-                        </td>
-                        <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-black ${
-                            log.status === 'SENT' || log.status === 'DELIVERED'
-                              ? 'bg-emerald-500/15 text-emerald-500'
-                              : log.status === 'FAILED'
-                              ? 'bg-red-500/15 text-red-500'
-                              : 'bg-zinc-500/15 text-zinc-400'
-                          }`}>
-                            {log.status === 'SENT' || log.status === 'DELIVERED' ? 'Enviado' : log.status === 'FAILED' ? 'Error' : log.status}
-                          </span>
-                        </td>
-                        <td className="p-3 font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
-                          {log.direction === 'OUTBOUND' ? log.to : log.from}
-                        </td>
-                        <td className="p-3 max-w-xs truncate text-zinc-600 dark:text-zinc-400">
-                          {log.messageBody}
-                          {log.errorDetails && (
-                            <span className="block text-red-400 text-[10px] mt-0.5 font-bold">
-                              Error: {log.errorDetails}
+                    {data.recentLogs.map((log) => {
+                      const getStatusBadge = () => {
+                        switch (log.status) {
+                          case 'READ':
+                            return (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-cyan-500/15 text-cyan-400 border border-cyan-500/30 whitespace-nowrap">
+                                <CheckCheck size={11} className="text-cyan-400" /> Leído
+                              </span>
+                            )
+                          case 'DELIVERED':
+                            return (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 whitespace-nowrap">
+                                <CheckCheck size={11} /> Entregado
+                              </span>
+                            )
+                          case 'SENT':
+                            return (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-blue-500/15 text-blue-400 border border-blue-500/30 whitespace-nowrap">
+                                <Check size={11} /> Aceptado Meta
+                              </span>
+                            )
+                          case 'FAILED':
+                            return (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/15 text-rose-400 border border-rose-500/30 whitespace-nowrap">
+                                <AlertCircle size={11} /> Fallido
+                              </span>
+                            )
+                          default:
+                            return (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/15 text-amber-400 border border-amber-500/30 whitespace-nowrap">
+                                <Clock size={11} /> En cola
+                              </span>
+                            )
+                        }
+                      }
+
+                      return (
+                        <tr key={log.id} className="hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30 transition-colors">
+                          <td className="p-3 whitespace-nowrap">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              log.direction === 'OUTBOUND' ? 'bg-blue-500/10 text-blue-400' : 'bg-purple-500/10 text-purple-400'
+                            }`}>
+                              {log.direction === 'OUTBOUND' ? 'Saliente' : 'Entrante'}
                             </span>
-                          )}
-                        </td>
-                        <td className="p-3 text-[11px] text-zinc-400 whitespace-nowrap">
-                          {new Date(log.createdAt).toLocaleString('es-CO')}
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="p-3">
+                            {getStatusBadge()}
+                          </td>
+                          <td className="p-3 font-mono text-[11px] text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+                            {log.direction === 'OUTBOUND' ? log.to : log.from}
+                          </td>
+                          <td className="p-3 max-w-xs truncate text-zinc-600 dark:text-zinc-400">
+                            <span className="block truncate">{log.messageBody}</span>
+                            {log.errorDetails && (
+                              <span className="block text-rose-400 text-[10px] mt-0.5 font-bold truncate" title={log.errorDetails}>
+                                ⚠️ {log.errorDetails}
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3 text-[11px] text-zinc-400 whitespace-nowrap">
+                            {new Date(log.createdAt).toLocaleString('es-CO')}
+                          </td>
+                          <td className="p-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedLogForDetail(log)}
+                              className="px-2.5 py-1 rounded-lg bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              title="Ver detalle completo del mensaje y respuesta técnica de Meta"
+                            >
+                              <Eye size={12} /> Detalle
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -3139,18 +3183,21 @@ export default function WhatsAppIntegrationSettings() {
       {/* ───────────────────────── MODAL DE TEST EN VIVO ───────────────────────── */}
       {showTestModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-900 text-white w-full max-w-md rounded-3xl border border-zinc-800 p-6 sm:p-8 shadow-2xl animate-scaleIn">
+          <div className="bg-zinc-900 text-white w-full max-w-lg rounded-3xl border border-zinc-800 p-6 sm:p-8 shadow-2xl animate-scaleIn">
             <div className="flex justify-between items-center pb-3 border-b border-zinc-800 mb-6">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
                   <Play size={16} />
                 </div>
-                <h3 className="text-sm font-black text-white">Disparar Mensaje de Prueba</h3>
+                <div>
+                  <h3 className="text-sm font-black text-white">Disparar Mensaje de Prueba Real</h3>
+                  <p className="text-[11px] text-zinc-400">Verifica la entrega y recepción en Meta Cloud API</p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowTestModal(false)}
-                className="text-zinc-400 hover:text-white p-1"
+                className="text-zinc-400 hover:text-white p-1 cursor-pointer"
               >
                 <X size={18} />
               </button>
@@ -3164,44 +3211,244 @@ export default function WhatsAppIntegrationSettings() {
                 <input
                   type="text"
                   required
-                  placeholder="+57 300 123 4567"
+                  placeholder="+57 324 206 3393"
                   value={testPhone}
                   onChange={(e) => setTestPhone(e.target.value)}
                   className="w-full p-3 bg-zinc-950 border border-zinc-800 rounded-xl text-xs font-bold text-white outline-none focus:border-emerald-500"
                 />
               </div>
 
+              {/* Selector de Modalidad de Envío */}
+              <div className="space-y-2 pt-1">
+                <label className="block text-[11px] font-black uppercase tracking-wider text-zinc-400">
+                  Modalidad de Entrega de Meta
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTestMode('template')}
+                    className={`p-3 rounded-2xl border text-left cursor-pointer transition-all ${
+                      testMode === 'template'
+                        ? 'bg-emerald-500/10 border-emerald-500/40 ring-1 ring-emerald-500/30'
+                        : 'bg-zinc-950/60 border-zinc-800 hover:border-zinc-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-black text-white flex items-center gap-1.5">
+                        <ShieldCheck size={14} className="text-emerald-400" /> Plantilla Oficial
+                      </span>
+                      <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 uppercase">
+                        Recomendado
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-zinc-400 leading-tight">
+                      Garantiza entrega <strong>fuera de la ventana de 24h</strong> con 3 botones interactivos nativos.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTestMode('text')}
+                    className={`p-3 rounded-2xl border text-left cursor-pointer transition-all ${
+                      testMode === 'text'
+                        ? 'bg-blue-500/10 border-blue-500/40 ring-1 ring-blue-500/30'
+                        : 'bg-zinc-950/60 border-zinc-800 hover:border-zinc-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-black text-white flex items-center gap-1.5">
+                        <MessageSquare size={14} className="text-blue-400" /> Texto Directo
+                      </span>
+                      <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400 uppercase">
+                        Ventana 24h
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-zinc-400 leading-tight">
+                      Exige que el cliente haya escrito al bot en las <strong>últimas 24 horas</strong>.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
               {!connState.canSendTest && (
                 <div className="p-3 bg-amber-500/10 rounded-xl border border-amber-500/30 text-[11px] text-amber-300 flex items-start gap-2">
                   <AlertTriangle size={14} className="shrink-0 mt-0.5 text-amber-400" />
                   <span>
-                    No hay credenciales activas de Meta para este negocio. Debes vincular tu cuenta o ingresar credenciales en <strong>Manual (Token)</strong> antes de enviar mensajes reales.
+                    No hay credenciales activas de Meta para este negocio. Debes registrar y verificar credenciales antes de enviar mensajes reales.
                   </span>
                 </div>
               )}
 
-              <div className="p-3 bg-zinc-950 rounded-xl border border-zinc-800 text-[11px] text-zinc-400">
-                Se enviará a través de: <strong className="text-white">Meta WhatsApp Cloud API v22.0</strong>
+              <div className="p-3 bg-zinc-950 rounded-xl border border-zinc-800 text-[11px] text-zinc-400 flex items-center justify-between">
+                <span>Motor de Mensajería:</span>
+                <span className="text-white font-bold font-mono">Graph API v22.0 (Meta Cloud)</span>
               </div>
 
               <div className="pt-2 flex gap-3">
                 <button
                   type="button"
                   onClick={() => setShowTestModal(false)}
-                  className="flex-1 py-3 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl text-xs font-bold"
+                  className="flex-1 py-3 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={testSending || !connState.canSendTest}
-                  className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-all shadow-lg shadow-emerald-600/30"
                 >
                   {testSending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
                   Enviar Ahora
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ───────────────────────── MODAL DE DETALLE DE AUDITORÍA DE MENSAJE ───────────────────────── */}
+      {selectedLogForDetail && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#0f172a] text-white w-full max-w-xl rounded-3xl border border-zinc-800 p-6 sm:p-8 shadow-2xl animate-scaleIn my-8">
+            <div className="flex justify-between items-center pb-4 border-b border-zinc-800 mb-5">
+              <div className="flex items-center gap-2.5">
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold ${
+                  selectedLogForDetail.direction === 'OUTBOUND'
+                    ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
+                    : 'bg-purple-500/15 text-purple-400 border border-purple-500/30'
+                }`}>
+                  {selectedLogForDetail.direction === 'OUTBOUND' ? <Send size={16} /> : <MessageSquare size={16} />}
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-white">Detalle de Mensaje de WhatsApp</h3>
+                  <p className="text-[11px] text-zinc-400">
+                    {selectedLogForDetail.direction === 'OUTBOUND' ? 'Mensaje Saliente' : 'Mensaje Entrante'} • ID: {selectedLogForDetail.id.slice(0, 8)}...
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedLogForDetail(null)}
+                className="text-zinc-400 hover:text-white p-1.5 rounded-lg hover:bg-zinc-800 transition-all cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-4 text-xs">
+              {/* Estado de Entrega Principal */}
+              <div className="p-3.5 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-between">
+                <span className="font-bold text-zinc-400">Estado de Entrega:</span>
+                <div>
+                  {selectedLogForDetail.status === 'READ' && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
+                      <CheckCheck size={13} className="text-cyan-400" /> Leído por el cliente
+                    </span>
+                  )}
+                  {selectedLogForDetail.status === 'DELIVERED' && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                      <CheckCheck size={13} /> Entregado en el dispositivo
+                    </span>
+                  )}
+                  {selectedLogForDetail.status === 'SENT' && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-blue-500/15 text-blue-400 border border-blue-500/30">
+                      <Check size={13} /> Aceptado por Meta (en tránsito)
+                    </span>
+                  )}
+                  {selectedLogForDetail.status === 'FAILED' && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-rose-500/15 text-rose-400 border border-rose-500/30">
+                      <AlertCircle size={13} /> Falló la entrega
+                    </span>
+                  )}
+                  {selectedLogForDetail.status === 'PENDING' && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                      <Clock size={13} /> En cola de procesamiento
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Si hay error, caja destacada de diagnóstico */}
+              {selectedLogForDetail.errorDetails && (
+                <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 space-y-2">
+                  <div className="flex items-center gap-2 font-black text-rose-400">
+                    <AlertCircle size={16} className="shrink-0" />
+                    <span>Motivo del Error de Meta:</span>
+                  </div>
+                  <p className="text-xs leading-relaxed font-sans">{selectedLogForDetail.errorDetails}</p>
+                  
+                  {/* Consejos guiados según código */}
+                  {selectedLogForDetail.errorDetails.includes('lista de pruebas') && (
+                    <div className="mt-2 pt-2 border-t border-rose-500/20 text-[11px] text-zinc-300 space-y-1">
+                      <p className="font-bold text-amber-400">💡 Cómo solucionarlo:</p>
+                      <p>1. Ve a tu consola de desarrollador en <a href="https://developers.facebook.com" target="_blank" rel="noopener noreferrer" className="underline text-blue-400">developers.facebook.com</a>.</p>
+                      <p>2. Abre tu app y ve a <strong>WhatsApp &gt; Configuración de la API</strong>.</p>
+                      <p>3. En el selector "Para" (To), haz clic en <strong>Administrar lista de números de teléfono</strong> y agrega tu número con el código de verificación OTP.</p>
+                    </div>
+                  )}
+
+                  {selectedLogForDetail.errorDetails.includes('Ventana de 24 horas') && (
+                    <div className="mt-2 pt-2 border-t border-rose-500/20 text-[11px] text-zinc-300 space-y-1">
+                      <p className="font-bold text-amber-400">💡 Cómo solucionarlo:</p>
+                      <p>• Para iniciar conversación fuera de las 24 horas, debes usar una <strong>Plantilla Oficial</strong> aprobada (Categoría UTILITY).</p>
+                      <p>• El cliente también puede iniciar la conversación enviando un mensaje directo a tu número de WhatsApp para abrir la ventana de 24h.</p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Datos de Contacto y Fechas */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3 bg-zinc-900/60 rounded-xl border border-zinc-800">
+                  <span className="text-[10px] uppercase font-bold text-zinc-500 block mb-1">Destinatario</span>
+                  <span className="font-mono text-zinc-200 font-bold">{selectedLogForDetail.to}</span>
+                </div>
+                <div className="p-3 bg-zinc-900/60 rounded-xl border border-zinc-800">
+                  <span className="text-[10px] uppercase font-bold text-zinc-500 block mb-1">Remitente</span>
+                  <span className="font-mono text-zinc-200 font-bold">{selectedLogForDetail.from || 'Meta WhatsApp'}</span>
+                </div>
+                <div className="p-3 bg-zinc-900/60 rounded-xl border border-zinc-800">
+                  <span className="text-[10px] uppercase font-bold text-zinc-500 block mb-1">Fecha de Registro</span>
+                  <span className="text-zinc-300 font-sans">{new Date(selectedLogForDetail.createdAt).toLocaleString('es-CO')}</span>
+                </div>
+                <div className="p-3 bg-zinc-900/60 rounded-xl border border-zinc-800">
+                  <span className="text-[10px] uppercase font-bold text-zinc-500 block mb-1">Meta Message ID (wamid)</span>
+                  <span className="font-mono text-[10px] text-zinc-400 break-all select-all block">
+                    {selectedLogForDetail.rawPayload?.metaMessageId || selectedLogForDetail.rawPayload?.raw?.messages?.[0]?.id || 'No emitido'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Contenido del Mensaje */}
+              <div className="space-y-1.5">
+                <span className="text-[10px] uppercase font-bold text-zinc-500 block">Cuerpo del Mensaje</span>
+                <div className="p-3.5 bg-zinc-950 rounded-2xl border border-zinc-800/80 text-zinc-200 font-sans text-xs whitespace-pre-wrap leading-relaxed">
+                  {selectedLogForDetail.messageBody}
+                </div>
+              </div>
+
+              {/* Información Técnica en JSON */}
+              {selectedLogForDetail.rawPayload && (
+                <details className="p-3 bg-zinc-950/40 rounded-xl border border-zinc-800/60 text-[11px] group">
+                  <summary className="font-bold text-zinc-400 cursor-pointer hover:text-white select-none">
+                    Ver carga técnica sin procesar (Raw Payload)
+                  </summary>
+                  <pre className="mt-2 p-2.5 bg-zinc-950 rounded-lg text-[10px] font-mono text-zinc-400 overflow-x-auto max-h-48 border border-zinc-900">
+                    {JSON.stringify(selectedLogForDetail.rawPayload, null, 2)}
+                  </pre>
+                </details>
+              )}
+            </div>
+
+            <div className="mt-6 pt-4 border-t border-zinc-800 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSelectedLogForDetail(null)}
+                className="px-5 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
+              >
+                Cerrar Detalle
+              </button>
+            </div>
           </div>
         </div>
       )}
