@@ -11,7 +11,8 @@ import {
   RotateCcw,
   CreditCard,
   Server,
-  Lock
+  Lock,
+  Trash2
 } from 'lucide-react'
 
 const ICON_MAP: Record<string, React.ElementType> = {
@@ -22,7 +23,8 @@ const ICON_MAP: Record<string, React.ElementType> = {
   RotateCcw,
   CreditCard,
   Server,
-  Lock
+  Lock,
+  Trash2
 }
 
 interface LegalNavProps {

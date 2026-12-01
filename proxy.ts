@@ -74,6 +74,7 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith('/cookies') ||
     pathname.startsWith('/tratamiento-de-datos') ||
     pathname.startsWith('/habeas-data') ||
+    pathname.startsWith('/eliminacion-de-datos') ||
     pathname.startsWith('/cancelacion-y-reembolsos') ||
     pathname.startsWith('/reembolsos') ||
     pathname.startsWith('/suscripciones-y-pagos') ||

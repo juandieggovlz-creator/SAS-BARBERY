@@ -236,8 +236,61 @@ async function main() {
 
   try {
     // Core public pages
-    await runCheck('Browser E2E: Landing principal (/)', () =>
-      inspectPageInBrowser(browser, `${BASE_URL}/`, { waitForText: 'BarberOS' })
+    await runCheck('Browser E2E: Landing principal (/ + enlace Eliminación de datos en footer)', () =>
+      inspectPageInBrowser(browser, `${BASE_URL}/`, {
+        waitForText: 'BarberOS',
+        extraAssertions: async (page) => {
+          const delLink = page.locator('footer a[href="/eliminacion-de-datos"]')
+          assert.ok((await delLink.count()) > 0, 'Falta enlace /eliminacion-de-datos en el footer')
+          const privLink = page.locator('footer a[href="/politica-de-privacidad"]')
+          assert.ok((await privLink.count()) > 0, 'Falta enlace /politica-de-privacidad en el footer')
+          const termsLink = page.locator('footer a[href="/terminos-y-condiciones"]')
+          assert.ok((await termsLink.count()) > 0, 'Falta enlace /terminos-y-condiciones en el footer')
+          return 'Enlaces legales del footer verificados'
+        },
+      })
+    )
+
+    // Páginas legales públicas (incluyendo las 3 requeridas por Meta Developers)
+    const legalPagesToVerify = [
+      { path: '/politica-de-privacidad', expectedText: 'Política de Privacidad' },
+      { path: '/terminos-y-condiciones', expectedText: 'Términos y Condiciones' },
+      { path: '/eliminacion-de-datos', expectedText: 'Eliminación de Datos de Usuario y Cuentas' },
+      { path: '/tratamiento-de-datos', expectedText: 'Tratamiento de Datos Personales' },
+      { path: '/politica-de-cookies', expectedText: 'Cookies' },
+      { path: '/cancelacion-y-reembolsos', expectedText: 'Cancelación' },
+      { path: '/suscripciones-y-pagos', expectedText: 'Suscripciones' },
+      { path: '/seguridad', expectedText: 'Seguridad' },
+      { path: '/sla', expectedText: 'Acuerdo de Nivel de Servicio' },
+    ]
+    for (const lp of legalPagesToVerify) {
+      await runCheck(`Legal Page Public E2E: ${lp.path}`, () =>
+        inspectPageInBrowser(browser, `${BASE_URL}${lp.path}`, {
+          waitForText: lp.expectedText,
+        })
+      )
+    }
+
+    await runCheck('Legal Page Mobile (390px): /eliminacion-de-datos', () =>
+      inspectPageInBrowser(browser, `${BASE_URL}/eliminacion-de-datos`, {
+        viewport: { width: 390, height: 844 },
+        waitForText: 'Eliminación de Datos de Usuario y Cuentas',
+        extraAssertions: async (page) => {
+          const overflow = await page.evaluate(() => ({
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth,
+          }))
+          assert.ok(
+            overflow.scrollWidth <= overflow.clientWidth + 4,
+            `Desbordamiento horizontal en /eliminacion-de-datos móvil: ${overflow.scrollWidth} > ${overflow.clientWidth}`
+          )
+          const body = await page.evaluate(() => document.body.innerText)
+          assert.ok(body.includes('barberos.contacto@gmail.com'), 'Falta correo oficial en /eliminacion-de-datos')
+          assert.ok(body.includes('WhatsApp Business'), 'Falta sección WhatsApp Business en /eliminacion-de-datos')
+          assert.ok(body.includes('15 días hábiles') || body.includes('quince (15) días hábiles'), 'Falta plazo legal de 15 días hábiles')
+          return `sin overflow (${overflow.scrollWidth}px/${overflow.clientWidth}px) + contenido Meta verificado`
+        },
+      })
     )
 
     await runCheck('Browser E2E: Página de Login (/login + Google OAuth)', () =>

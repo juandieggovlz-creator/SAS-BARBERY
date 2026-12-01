@@ -84,6 +84,21 @@ export const LEGAL_DOCUMENTS: LegalDocMeta[] = [
     iconName: 'FileCheck'
   },
   {
+    id: 'eliminacion-de-datos',
+    slug: 'eliminacion-de-datos',
+    route: '/eliminacion-de-datos',
+    aliases: ['/data-deletion', '/borrar-datos'],
+    title: 'Eliminación de Datos de Usuario y Cuentas',
+    shortTitle: 'Eliminación de Datos',
+    category: 'PRIVACIDAD',
+    categoryLabel: 'Privacidad & Meta',
+    description: 'Instrucciones oficiales para solicitar la eliminación de datos personales, cuentas de BarberOS y datos tratados mediante integraciones de Meta y WhatsApp Business.',
+    version: '1.0-CO',
+    effectiveDate: '1 de Diciembre de 2026',
+    status: 'VIGENTE',
+    iconName: 'Trash2'
+  },
+  {
     id: 'cancelacion-y-reembolsos',
     slug: 'cancelacion-y-reembolsos',
     route: '/cancelacion-y-reembolsos',

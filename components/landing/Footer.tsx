@@ -105,6 +105,7 @@ export default function Footer() {
                 { href: '/terminos-y-condiciones', label: 'Términos y Condiciones', isExternal: false },
                 { href: '/politica-de-privacidad', label: 'Política de Privacidad', isExternal: false },
                 { href: '/tratamiento-de-datos', label: 'Habeas Data & Tratamiento de Datos', isExternal: false },
+                { href: '/eliminacion-de-datos', label: 'Eliminación de datos', isExternal: false },
                 { href: '/cancelacion-y-reembolsos', label: 'Cancelación y Reembolsos', isExternal: false },
                 { href: '/suscripciones-y-pagos', label: 'Suscripciones y Tarifas', isExternal: false },
                 { href: '/politica-de-cookies', label: 'Política de Cookies', isExternal: false },
