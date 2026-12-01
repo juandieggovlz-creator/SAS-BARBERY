@@ -1,39 +1,23 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { createZonedDate, getZonedDateParts, resolveBusinessTimeZone } from '@/lib/timezone'
 
-// Timezone Bogota (UTC-5)
-function getTodayRangeBogota() {
+function getTodayRangeForTimeZone(timeZone: string) {
   const now = new Date()
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Bogota',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  })
-  const [{ value: year }, , { value: month }, , { value: day }] = formatter.formatToParts(now)
-  
-  const todayStart = new Date(`${year}-${month}-${day}T00:00:00-05:00`)
-  const todayEnd   = new Date(`${year}-${month}-${day}T23:59:59-05:00`)
-  
-  return { todayStart, todayEnd, localDateStr: `${year}-${month}-${day}` }
+  const parts = getZonedDateParts(now, timeZone)
+  const todayStart = createZonedDate(parts.year, parts.month, parts.day, 0, 0, 0, 0, timeZone)
+  const todayEnd = createZonedDate(parts.year, parts.month, parts.day, 23, 59, 59, 999, timeZone)
+  const localDateStr = `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`
+  return { todayStart, todayEnd, localDateStr }
 }
 
-function getMonthRangeBogota() {
+function getMonthRangeForTimeZone(timeZone: string) {
   const now = new Date()
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Bogota',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  })
-  const [{ value: year }, , { value: month }] = formatter.formatToParts(now)
-  
-  const lastDay = new Date(parseInt(year), parseInt(month), 0).getDate()
-  const monthStart = new Date(`${year}-${month}-01T00:00:00-05:00`)
-  const monthEnd   = new Date(`${year}-${month}-${String(lastDay).padStart(2, '0')}T23:59:59-05:00`)
-  const monthName  = new Date(monthStart).toLocaleString('es-CO', { timeZone: 'America/Bogota', month: 'long' })
-  
+  const parts = getZonedDateParts(now, timeZone)
+  const monthStart = createZonedDate(parts.year, parts.month, 1, 0, 0, 0, 0, timeZone)
+  const monthEnd = new Date(createZonedDate(parts.year, parts.month + 1, 1, 0, 0, 0, 0, timeZone).getTime() - 1)
+  const monthName = new Date(monthStart).toLocaleString('es-CO', { timeZone, month: 'long' })
   return { monthStart, monthEnd, monthName }
 }
 
@@ -68,7 +52,7 @@ export async function GET() {
     const barber = await prisma.barber.findUnique({
       where: { id: targetBarberId },
       include: { 
-        business: { select: { id: true, name: true, phone: true } },
+        business: { select: { id: true, name: true, phone: true, timezone: true } },
         user: { select: { email: true } }
       }
     })
@@ -77,8 +61,9 @@ export async function GET() {
       return NextResponse.json({ error: 'Barbero no encontrado' }, { status: 404 })
     }
 
-    const { todayStart, todayEnd, localDateStr } = getTodayRangeBogota()
-    const { monthStart, monthEnd, monthName } = getMonthRangeBogota()
+    const businessTz = resolveBusinessTimeZone(barber.business?.timezone)
+    const { todayStart, todayEnd, localDateStr } = getTodayRangeForTimeZone(businessTz)
+    const { monthStart, monthEnd, monthName } = getMonthRangeForTimeZone(businessTz)
 
     // 1. Citas de HOY para este barbero (Multi-tenant estricto)
     const appointmentsToday = await prisma.appointment.findMany({

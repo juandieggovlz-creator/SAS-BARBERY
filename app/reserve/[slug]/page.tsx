@@ -2,17 +2,30 @@
 
 import { useEffect } from 'react'
 import { useParams, useRouter } from 'next/navigation'
+import { parsePublicBusinessSlug } from '@/lib/public-slug'
 
 export default function PublicReservePage() {
   const params = useParams()
   const router = useRouter()
-  const slug = params?.slug as string
+  const rawSlug = (params?.slug as string) || ''
 
   useEffect(() => {
-    if (slug) {
-      router.replace(`/b/${slug}#reservar`)
+    if (!rawSlug) return
+    const parsed = parsePublicBusinessSlug(rawSlug)
+    if (!parsed.cleanSlug) return
+
+    const sp = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '')
+    if (parsed.embeddedReserva && !sp.get('reserva')) {
+      sp.set('reserva', parsed.embeddedReserva)
     }
-  }, [slug, router])
+    if (parsed.embeddedToken && !sp.get('token')) {
+      sp.set('token', parsed.embeddedToken)
+    }
+
+    const qs = sp.toString()
+    const target = `/b/${encodeURIComponent(parsed.cleanSlug)}${qs ? `?${qs}` : ''}#reservar`
+    router.replace(target)
+  }, [rawSlug, router])
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-zinc-950 text-white">

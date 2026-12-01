@@ -23,6 +23,7 @@ import {
 } from '@/lib/timezone'
 import { getClientIp, rateLimitDB } from '@/lib/rate-limit'
 import { WhatsAppService } from '@/lib/whatsapp/whatsapp-service'
+import { parsePublicBusinessSlug } from '@/lib/public-slug'
 
 export const dynamic = 'force-dynamic'
 
@@ -77,13 +78,22 @@ async function authenticateManagementRequest(params: {
     }
   }
 
-  const business = await prisma.business.findUnique({
-    where: { slug },
-    include: {
-      page: true,
-      company: { select: { name: true } },
-    },
-  })
+  const { cleanSlug } = parsePublicBusinessSlug(slug)
+  const business =
+    (await prisma.business.findUnique({
+      where: { slug: cleanSlug },
+      include: {
+        page: true,
+        company: { select: { name: true } },
+      },
+    })) ||
+    (await prisma.business.findFirst({
+      where: { slug: { equals: cleanSlug, mode: 'insensitive' } },
+      include: {
+        page: true,
+        company: { select: { name: true } },
+      },
+    }))
 
   if (!business) {
     return {
@@ -95,7 +105,7 @@ async function authenticateManagementRequest(params: {
   }
 
   // Expirar reservas temporales vencidas antes de consultar el estado real
-  await expireStaleHoldsForBusiness(business.id).catch(() => {})
+  await expireStaleHoldsForBusiness(business.id).catch(() => { })
 
   // Verificar coincidencia de tenant antes de buscar la cita
   if (verification.payload.businessId !== business.id) {
@@ -248,13 +258,13 @@ export async function GET(
           financials.services && financials.services.length > 0
             ? financials.services
             : [
-                {
-                  id: appointment.serviceId,
-                  name: appointment.service?.name || 'Servicio',
-                  price: Number(appointment.service?.price || 0),
-                  duration: appointment.service?.duration || 30,
-                },
-              ],
+              {
+                id: appointment.serviceId,
+                name: appointment.service?.name || 'Servicio',
+                price: Number(appointment.service?.price || 0),
+                duration: appointment.service?.duration || 30,
+              },
+            ],
         serviceNamesJoined: financials.serviceNamesJoined,
         totalPrice: financials.totalPrice,
         totalDuration: financials.totalDuration,

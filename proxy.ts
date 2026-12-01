@@ -11,6 +11,27 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next()
   }
 
+  // ── -0.5. NORMALIZACIÓN DE ENLACES PÚBLICOS DE WHATSAPP CON `%3F` EN EL SLUG ──
+  // Si Meta/WhatsApp codifica `?reserva=...&token=...` como `%3F` dentro de `/b/{{1}}`,
+  // redirigir limpiamente a `/b/<slug>?reserva=...&token=...` para evitar falsos 404.
+  if (pathname.startsWith('/b/')) {
+    const rawSegment = pathname.slice(3)
+    if (rawSegment.includes('%3F') || rawSegment.includes('%3f') || rawSegment.includes('?')) {
+      try {
+        const decoded = decodeURIComponent(rawSegment)
+        const qIdx = decoded.indexOf('?')
+        if (qIdx > 0) {
+          const cleanSlug = decoded.slice(0, qIdx).trim().toLowerCase()
+          const queryPart = decoded.slice(qIdx + 1)
+          const targetUrl = new URL(`/b/${encodeURIComponent(cleanSlug)}?${queryPart}`, request.url)
+          return NextResponse.redirect(targetUrl, 307)
+        }
+      } catch {
+        // continuar normalmente
+      }
+    }
+  }
+
   // ── 0. MODO DE MANTENIMIENTO CONTROLADO (503) ───────────────────────────
   const isMaintenance = process.env.MAINTENANCE_MODE === 'true'
   if (isMaintenance) {

@@ -1,18 +1,25 @@
 import { Metadata } from 'next'
 import { prisma } from '@/lib/prisma'
+import { parsePublicBusinessSlug } from '@/lib/public-slug'
 
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ slug: string }>
 }): Promise<Metadata> {
-  const { slug } = await params
+  const { slug: rawSlug } = await params
+  const { cleanSlug } = parsePublicBusinessSlug(rawSlug)
 
   try {
-    const business = await prisma.business.findUnique({
-      where: { slug },
-      include: { page: true },
-    })
+    const business =
+      (await prisma.business.findUnique({
+        where: { slug: cleanSlug },
+        include: { page: true },
+      })) ||
+      (await prisma.business.findFirst({
+        where: { slug: { equals: cleanSlug, mode: 'insensitive' } },
+        include: { page: true },
+      }))
 
     if (!business) {
       return {

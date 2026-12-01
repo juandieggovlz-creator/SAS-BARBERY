@@ -46,6 +46,7 @@ import {
 } from '@/components/public/ImmersiveCatalog'
 import { CinematicBookingWidget } from '@/components/public/CinematicBookingWidget'
 import { ManageAppointmentModal } from '@/components/public/ManageAppointmentModal'
+import { parsePublicBusinessSlug } from '@/lib/public-slug'
 import { BANNER_PRESETS, DEFAULT_HERO_BANNER, getCoverById, resolveCoverBannerUrl } from '@/components/public/BannerPresets'
 import {
   GalleryItem,
@@ -96,10 +97,21 @@ const LEGACY_DEMO_TESTIMONIAL_COMMENTS = new Set([
   'Puntuales, pulcros y los barberos realmente dominan las técnicas modernas. 100% recomendado.',
 ])
 
-/** Día de la semana según la hora de Colombia (no la del dispositivo del visitante). */
+/** Valida una zona horaria IANA para evitar RangeError en Intl.DateTimeFormat */
+function safeTimeZone(timeZone?: string | null): string {
+  const candidate = (timeZone || '').trim() || 'America/Bogota'
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: candidate }).format(new Date())
+    return candidate
+  } catch {
+    return 'America/Bogota'
+  }
+}
+
+/** Día de la semana según la zona horaria del negocio (no la del dispositivo del visitante). */
 function getBusinessTodayIndex(timeZone = 'America/Bogota'): number {
   try {
-    const wd = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone }).format(new Date())
+    const wd = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: safeTimeZone(timeZone) }).format(new Date())
     return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(wd)
   } catch {
     return new Date().getDay()
@@ -110,10 +122,15 @@ function getBusinessTodayIndex(timeZone = 'America/Bogota'): number {
 
 export default function PublicBusinessPage() {
   const params = useParams()
-  const slug = params?.slug as string
+  const rawSlug = (params?.slug as string) || ''
+  const parsedSlug = parsePublicBusinessSlug(rawSlug)
+  const slug = parsedSlug.cleanSlug
 
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(true)
+  const [isNotFound, setIsNotFound] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [retryCounter, setRetryCounter] = useState(0)
   const [colorMode, setColorMode] = useState<'dark' | 'light' | 'system'>('dark')
   const [activeGalleryCat, setActiveGalleryCat] = useState<string>('todos')
   const [lightboxImg, setLightboxImg] = useState<string | null>(null)
@@ -218,26 +235,71 @@ export default function PublicBusinessPage() {
 
   useEffect(() => {
     if (!slug) return
-    const fetchBusiness = async () => {
+    let cancelled = false
+
+    const fetchBusiness = async (isInitialLoad = false, attempt = 0) => {
       try {
-        const res = await fetch(`/api/public/b/${slug}`, { cache: 'no-store' })
+        const res = await fetch(`/api/public/b/${encodeURIComponent(slug)}`, { cache: 'no-store' })
+        if (cancelled) return
+
         if (res.ok) {
           const json = await res.json()
+          if (cancelled) return
           setData(json)
+          setIsNotFound(false)
+          setLoadError(null)
+          setLoading(false)
+          return
+        }
+
+        if (res.status === 404) {
+          // Solo marcar 404 real cuando el servidor confirma explícitamente HTTP 404
+          if (isInitialLoad) {
+            setIsNotFound(true)
+            setLoading(false)
+          }
+          return
+        }
+
+        // Error 5xx o transitorio: reintentar automáticamente 1 vez antes de mostrar pantalla de recuperación (NUNCA 404)
+        if (isInitialLoad && attempt < 1) {
+          setTimeout(() => {
+            if (!cancelled) fetchBusiness(true, attempt + 1)
+          }, 700)
+          return
+        }
+
+        if (isInitialLoad) {
+          const errJson = await res.json().catch(() => null)
+          setLoadError(
+            errJson?.error ||
+              'No pudimos cargar la página de esta barbería en este momento. Intenta nuevamente.'
+          )
+          setLoading(false)
         }
       } catch (err) {
-        console.error(err)
-      } finally {
-        setLoading(false)
+        console.error('[PublicBusinessPage] Error cargando barbería:', err)
+        if (cancelled) return
+        if (isInitialLoad && attempt < 1) {
+          setTimeout(() => {
+            if (!cancelled) fetchBusiness(true, attempt + 1)
+          }, 700)
+          return
+        }
+        if (isInitialLoad) {
+          setLoadError('Error de conexión al cargar la barbería. Verifica tu conexión e intenta de nuevo.')
+          setLoading(false)
+        }
       }
     }
-    fetchBusiness()
 
-    // ── Detección de parámetros de autogestión de reserva (?reserva=... o ?token=...) ──
+    fetchBusiness(true, 0)
+
+    // ── Detección de parámetros de autogestión de reserva (?reserva=... o ?token=..., o embebidos por %3F) ──
     if (typeof window !== 'undefined') {
       const sp = new URLSearchParams(window.location.search)
-      const resCode = sp.get('reserva')
-      const tkn = sp.get('token')
+      const resCode = sp.get('reserva') || parsedSlug.embeddedReserva
+      const tkn = sp.get('token') || parsedSlug.embeddedToken
       if (resCode || tkn) {
         setManageModalData({
           open: true,
@@ -254,7 +316,7 @@ export default function PublicBusinessPage() {
         channel = new BroadcastChannel('barberos_catalog_sync')
         channel.onmessage = (event) => {
           if (event.data?.type === 'CATALOG_UPDATED') {
-            fetchBusiness()
+            fetchBusiness(false, 0)
           }
         }
       } catch {
@@ -265,7 +327,7 @@ export default function PublicBusinessPage() {
     // ── Revalidación al volver a la pestaña (Visibility & Focus) ──
     const handleVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        fetchBusiness()
+        fetchBusiness(false, 0)
       }
     }
     window.addEventListener('focus', handleVisibility)
@@ -274,17 +336,18 @@ export default function PublicBusinessPage() {
     // ── Sondeo suave en segundo plano (cada 45s solo si la pestaña está visible) ──
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        fetchBusiness()
+        fetchBusiness(false, 0)
       }
     }, 45000)
 
     return () => {
+      cancelled = true
       if (channel) channel.close()
       window.removeEventListener('focus', handleVisibility)
       document.removeEventListener('visibilitychange', handleVisibility)
       clearInterval(interval)
     }
-  }, [slug])
+  }, [slug, retryCounter, parsedSlug.embeddedReserva, parsedSlug.embeddedToken])
 
   // ── Sincronización en tiempo real con el Editor Web mediante postMessage ──
   useEffect(() => {
@@ -499,8 +562,37 @@ export default function PublicBusinessPage() {
     )
   }
 
-  if (!data) {
+  if (isNotFound) {
     notFound()
+  }
+
+  if (loadError || !data) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-zinc-950 text-white p-6">
+        <div className="max-w-md w-full rounded-3xl border border-white/10 bg-zinc-900/80 p-8 text-center space-y-5 shadow-2xl">
+          <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto">
+            <Clock className="w-6 h-6" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-lg font-black tracking-tight">No pudimos conectar con la barbería</h1>
+            <p className="text-sm text-zinc-400 leading-relaxed">
+              {loadError || 'Hubo un problema temporal al cargar la información. Por favor intenta de nuevo.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true)
+              setLoadError(null)
+              setRetryCounter((c) => c + 1)
+            }}
+            className="w-full min-h-[44px] py-3 px-5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-black text-xs uppercase tracking-wider transition-colors cursor-pointer"
+          >
+            Reintentar
+          </button>
+        </div>
+      </div>
+    )
   }
 
   // ── Theme, Font & Motion Configuration ──
@@ -581,10 +673,11 @@ export default function PublicBusinessPage() {
       ? testimonialItems.reduce((acc, t) => acc + (Number(t.rating) || 5), 0) / testimonialItems.length
       : 0
 
-  // Horarios Semanales Estructurados & Estado Real de Hoy (zona horaria America/Bogota)
+  // Horarios Semanales Estructurados & Estado Real de Hoy (zona horaria del negocio)
+  const businessTz = safeTimeZone(data.timezone)
+  const effectiveTodayIndex = getBusinessTodayIndex(businessTz)
   const effectiveSchedule = parseSchedule(pageConfig.scheduleJson || pageConfig.businessHours)
-  const todayScheduleItem = effectiveSchedule.find((s: DayScheduleItem) => s.dayIndex === todayIndex) || effectiveSchedule[0]
-  const businessTz = data.timezone || 'America/Bogota'
+  const todayScheduleItem = effectiveSchedule.find((s: DayScheduleItem) => s.dayIndex === effectiveTodayIndex) || effectiveSchedule[0]
   const isTodayOpen = todayScheduleItem ? todayScheduleItem.isOpen : true
   const isOpenNow = clockTick > 0 ? isBusinessOpenNow(todayScheduleItem, businessTz) : isTodayOpen
   const activeCover = getCoverById(pageConfig.bannerUrl || DEFAULT_BANNER)

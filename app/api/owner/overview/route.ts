@@ -343,8 +343,11 @@ export async function GET(request: Request) {
       return Math.round(((curr - prev) / prev) * 100 * 10) / 10
     }
 
-    // Evaluar preparación operativa de reservas (Web + WhatsApp)
-    const bookingReadiness = await evaluateBusinessBookingReadiness(businessId)
+    // Evaluar preparación operativa de reservas (Web + WhatsApp) de forma aislada para nunca bloquear el dashboard
+    const bookingReadiness = await evaluateBusinessBookingReadiness(businessId).catch((err) => {
+      console.warn('[Owner Overview API] Fallback en evaluateBusinessBookingReadiness:', err)
+      return null
+    })
 
     return NextResponse.json({
       // Legacy metrics (keep for backwards compat)

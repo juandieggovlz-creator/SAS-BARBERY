@@ -12,7 +12,11 @@
     "telegram:set-webhook": "node scripts/telegram-set-webhook.js",
     "telegram:get-webhook": "node scripts/telegram-get-webhook.js",
     "telegram:delete-webhook": "node scripts/telegram-delete-webhook.js",
-    "telegram:test": "node scripts/telegram-send-test.js"
+    "telegram:test": "node scripts/telegram-send-test.js",
+    "test:regression": "npx tsx scripts/tests/regression-suite.ts",
+    "test:whatsapp": "npx tsx scripts/verify-whatsapp-interactive-flow.ts",
+    "test:e2e": "npx tsx scripts/tests/e2e-browser-smoke.ts",
+    "test:predeploy": "npm run test:regression && npm run build"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
@@ -51,6 +55,7 @@
     "@types/web-push": "^3.6.4",
     "eslint": "^9",
     "eslint-config-next": "16.2.2",
+    "playwright-core": "^1.65.1",
     "tailwindcss": "^4",
     "ts-node": "^10.9.2",
     "typescript": "^5"

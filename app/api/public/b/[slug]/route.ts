@@ -4,6 +4,7 @@ import { extractMotionConfigFromPage } from '@/lib/motion-presets'
 import { parseBusinessDepositConfig } from '@/lib/booking/deposit-config'
 import { getEffectiveSubscription } from '@/lib/commercial-permissions'
 import { evaluateBusinessBookingReadiness } from '@/lib/sync/availability-engine'
+import { parsePublicBusinessSlug } from '@/lib/public-slug'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -13,42 +14,57 @@ export async function GET(
   context: { params: Promise<{ slug: string }> }
 ) {
   try {
-    const { slug } = await context.params
+    const { slug: rawSlug } = await context.params
+    const { cleanSlug } = parsePublicBusinessSlug(rawSlug)
 
-    const business = await prisma.business.findUnique({
-      where: { slug },
-      include: {
-        page: true,
-        company: {
-          select: {
-            id: true,
-            name: true
-          }
-        },
-        barbers: {
-          where: { status: 'ACTIVE' },
-          select: {
-            id: true,
-            name: true,
-            specialty: true,
-            avatar: true
-          },
-          orderBy: { name: 'asc' }
-        },
-        services: {
-          where: { isActive: true },
-          select: {
-            id: true,
-            name: true,
-            description: true,
-            price: true,
-            duration: true,
-            category: true
-          },
-          orderBy: { category: 'asc' }
+    if (!cleanSlug) {
+      return NextResponse.json({ error: 'Negocio no encontrado' }, { status: 404 })
+    }
+
+    const businessInclude = {
+      page: true,
+      company: {
+        select: {
+          id: true,
+          name: true
         }
+      },
+      barbers: {
+        where: { status: 'ACTIVE' as const },
+        select: {
+          id: true,
+          name: true,
+          specialty: true,
+          avatar: true
+        },
+        orderBy: { name: 'asc' as const }
+      },
+      services: {
+        where: { isActive: true },
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          price: true,
+          duration: true,
+          category: true
+        },
+        orderBy: { category: 'asc' as const }
       }
+    }
+
+    let business = await prisma.business.findUnique({
+      where: { slug: cleanSlug },
+      include: businessInclude
     })
+
+    // Fallback insensible a mayúsculas/minúsculas (ej. /b/Barberia-Tutumita)
+    if (!business) {
+      business = await prisma.business.findFirst({
+        where: { slug: { equals: cleanSlug, mode: 'insensitive' } },
+        include: businessInclude
+      })
+    }
 
     if (!business) {
       return NextResponse.json({ error: 'Negocio no encontrado' }, { status: 404 })
@@ -89,9 +105,31 @@ export async function GET(
       ...depositConfig.paymentMethods,
     }
 
+    // Aislar la evaluación de suscripción y preparación operativa para que ningún fallo diagnóstico
+    // pueda derribar ni convertir en error la página pública de la barbería.
     const [effectiveSub, readiness] = await Promise.all([
-      getEffectiveSubscription(business.id),
-      evaluateBusinessBookingReadiness(business.id),
+      getEffectiveSubscription(business.id).catch((subErr) => {
+        console.warn('[Public Business API] Fallback en getEffectiveSubscription:', subErr)
+        return {
+          tier: business.status === 'TRIAL' ? 'TRIAL' : 'ACTIVE',
+          permissions: { canUsePublicBooking: ['ACTIVE', 'TRIAL'].includes(business.status) },
+          isSandbox: false,
+          isSuspended: ['SUSPENDED', 'CANCELLED'].includes(business.status),
+          statusLabel: business.status,
+        }
+      }),
+      evaluateBusinessBookingReadiness(business.id, { maxLookaheadDays: 7 }).catch((readinessErr) => {
+        console.warn('[Public Business API] Fallback en evaluateBusinessBookingReadiness:', readinessErr)
+        return {
+          ready: true,
+          primaryReasonCode: 'AVAILABLE' as const,
+          clientMessage: '',
+          ownerSummary: '',
+          checks: [],
+          issues: [],
+          nextAvailableDate: null,
+        }
+      }),
     ])
 
     return NextResponse.json(

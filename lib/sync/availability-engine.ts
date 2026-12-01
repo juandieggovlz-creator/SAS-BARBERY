@@ -174,8 +174,8 @@ export function formatDisplayDateInSpanish(
     dateStr === todayParts.dateStr
       ? `Hoy · ${wdShort} ${bounds.day} ${mShort}`
       : dateStr === tomorrowParts.dateStr
-      ? `Mañana · ${wdShort} ${bounds.day} ${mShort}`
-      : `${wdShort} ${bounds.day} de ${mShort}`
+        ? `Mañana · ${wdShort} ${bounds.day} ${mShort}`
+        : `${wdShort} ${bounds.day} de ${mShort}`
 
   return { displayDate, shortTitle }
 }
@@ -451,11 +451,11 @@ export async function diagnoseSlotAvailability(
       // Comprobar si la empresa tiene barberos en otras sedes (no asignados a esta sede)
       const otherBranchBarbersCount = business.companyId
         ? await prisma.barber.count({
-            where: {
-              business: { companyId: business.companyId, id: { not: businessId } },
-              status: 'ACTIVE',
-            },
-          })
+          where: {
+            business: { companyId: business.companyId, id: { not: businessId } },
+            status: 'ACTIVE',
+          },
+        })
         : 0
 
       if (otherBranchBarbersCount > 0) {
@@ -873,7 +873,8 @@ export async function findNextAvailableDates(params: {
  * tanto en la Página Web Pública como en WhatsApp, generando diagnósticos accionables para el propietario.
  */
 export async function evaluateBusinessBookingReadiness(
-  businessId: string
+  businessId: string,
+  options?: { maxLookaheadDays?: number }
 ): Promise<BusinessBookingReadiness> {
   const checks: BusinessReadinessCheckItem[] = []
   const issues: BusinessReadinessIssue[] = []
@@ -967,11 +968,11 @@ export async function evaluateBusinessBookingReadiness(
   if (allBarbers.length === 0) {
     const otherBranchActive = business.companyId
       ? await prisma.barber.count({
-          where: {
-            business: { companyId: business.companyId, id: { not: businessId } },
-            status: 'ACTIVE',
-          },
-        })
+        where: {
+          business: { companyId: business.companyId, id: { not: businessId } },
+          status: 'ACTIVE',
+        },
+      })
       : 0
 
     if (otherBranchActive > 0) {
@@ -1091,13 +1092,15 @@ export async function evaluateBusinessBookingReadiness(
     activeBarbers.length > 0 &&
     schedulesOk
 
+  const readinessLookaheadDays = Math.min(Math.max(options?.maxLookaheadDays ?? 14, 1), 21)
+
   if (coreReady) {
     const shortestService = [...activeServices].sort((a, b) => a.duration - b.duration)[0]
     const search = await findNextAvailableDates({
       businessId,
       serviceId: shortestService.id,
       maxResults: 1,
-      maxLookaheadDays: 14,
+      maxLookaheadDays: readinessLookaheadDays,
     })
     nextAvailableDate = search.dates[0] || null
 
@@ -1107,7 +1110,7 @@ export async function evaluateBusinessBookingReadiness(
       ok: Boolean(nextAvailableDate),
       detail: nextAvailableDate
         ? `Próximo turno libre: ${nextAvailableDate.shortTitle} (${nextAvailableDate.firstSlotTime})`
-        : 'Sin turnos libres en los próximos 14 días (agenda llena o bloqueada)',
+        : `Sin turnos libres en los próximos ${readinessLookaheadDays} días (agenda llena o bloqueada)`,
       actionUrl: '/calendar',
       actionLabel: 'Ver agenda',
     })
@@ -1116,7 +1119,7 @@ export async function evaluateBusinessBookingReadiness(
       issues.push({
         code: 'SLOTS_FULLY_BOOKED',
         severity: 'warning',
-        title: 'No se detectan turnos libres en los próximos 14 días',
+        title: `No se detectan turnos libres en los próximos ${readinessLookaheadDays} días`,
         description:
           'Revisa si existen bloqueos extensos, cierres de sede o si los horarios de tus barberos no coinciden con el horario de apertura del local.',
         actionUrl: '/calendar',

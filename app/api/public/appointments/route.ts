@@ -97,23 +97,35 @@ export async function POST(request: Request) {
     const clientEmailToSend =
       (clientEmail ? String(clientEmail).trim() : null) || appointment.client.email
     if (clientEmailToSend) {
-      import('@/lib/email')
-        .then(({ sendAppointmentConfirmationEmail }) => {
+      Promise.all([
+        import('@/lib/email'),
+        import('@/lib/timezone'),
+        import('@/lib/booking/booking-token'),
+      ])
+        .then(([{ sendAppointmentConfirmationEmail }, { resolveBusinessTimeZone }, { buildSecureBookingManagementUrl }]) => {
+          const businessTz = resolveBusinessTimeZone((appointment.business as { timezone?: string | null })?.timezone)
           const formattedDate = appointment.date.toLocaleDateString('es-CO', {
+            timeZone: businessTz,
             weekday: 'long',
             year: 'numeric',
             month: 'long',
             day: 'numeric',
           })
           const formattedTime = appointment.date.toLocaleTimeString('es-CO', {
+            timeZone: businessTz,
             hour: '2-digit',
             minute: '2-digit',
+            hour12: true,
           })
-          const origin =
-            process.env.NEXTAUTH_URL ||
-            process.env.APP_URL ||
-            new URL(request.url).origin
-          const manageLink = `${origin}/b/${appointment.business.slug || 'reserva'}`
+          const manageLink = appointment.business.slug
+            ? buildSecureBookingManagementUrl({
+                slug: appointment.business.slug,
+                appointmentId: appointment.id,
+                businessId: appointment.businessId,
+                reservationCode: appointment.reservationCode,
+                appointmentDate: appointment.date,
+              })
+            : `${process.env.NEXTAUTH_URL || process.env.APP_URL || new URL(request.url).origin}/b/reserva`
 
           sendAppointmentConfirmationEmail({
             to: clientEmailToSend,
