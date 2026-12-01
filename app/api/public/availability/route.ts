@@ -1,15 +1,16 @@
 import { NextResponse } from 'next/server'
-import { getAvailableSlotsForWeb } from '@/lib/sync/availability-engine'
-import { prisma } from '@/lib/prisma'
+import {
+  diagnoseSlotAvailability,
+  findNextAvailableDates,
+} from '@/lib/sync/availability-engine'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 /**
  * GET /api/public/availability
- * Devuelve los turnos disponibles en tiempo real desde la BD.
- * Consulta directamente: BarberSchedule + BarberBlock + Appointment.
- * Ningún dato hardcodeado. Cambios del dueño se reflejan al instante.
+ * Devuelve los turnos disponibles en tiempo real desde la BD junto con diagnósticos granulares
+ * y la próxima fecha disponible verificada cuando el día consultado no tiene cupos.
  */
 export async function GET(request: Request) {
   try {
@@ -28,36 +29,51 @@ export async function GET(request: Request) {
       )
     }
 
-    const baseService = await prisma.service.findUnique({ where: { id: serviceId } })
-    if (!baseService || baseService.businessId !== businessId || !baseService.isActive) {
-      return NextResponse.json({ error: 'Servicio no disponible o inactivo' }, { status: 404 })
-    }
-
-    const slots = await getAvailableSlotsForWeb({
+    const diagnostic = await diagnoseSlotAvailability({
       businessId,
       serviceId,
       dateStr,
       barberId: barberId || null,
-      customDurationMinutes
+      customDurationMinutes,
     })
+
+    let nextAvailableDate = null
+    if (diagnostic.slots.length === 0 && !diagnostic.isConfigurationIssue) {
+      const nextSearch = await findNextAvailableDates({
+        businessId,
+        serviceId,
+        barberId: barberId || null,
+        customDurationMinutes,
+        maxResults: 1,
+        maxLookaheadDays: 14,
+        excludeDateStr: dateStr,
+      })
+      nextAvailableDate = nextSearch.dates[0] || null
+    }
 
     return NextResponse.json(
       {
-        slots,
+        slots: diagnostic.webSlots,
+        diagnostic: {
+          code: diagnostic.code,
+          isConfigurationIssue: diagnostic.isConfigurationIssue,
+          clientMessage: diagnostic.clientMessage,
+          nextAvailableDate,
+        },
         meta: {
           businessId,
           serviceId,
           dateStr,
           barberId: barberId || null,
-          duration: customDurationMinutes || baseService.duration,
-          totalSlots: slots.length,
-          fetchedAt: new Date().toISOString()
-        }
+          duration: customDurationMinutes,
+          totalSlots: diagnostic.webSlots.length,
+          fetchedAt: new Date().toISOString(),
+        },
       },
       {
         headers: {
-          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate'
-        }
+          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+        },
       }
     )
   } catch (error: unknown) {

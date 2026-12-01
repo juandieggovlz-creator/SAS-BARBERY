@@ -85,14 +85,13 @@ export async function POST(request: Request) {
       proofReference: proofReference || null,
     })
 
-    // Disparo asíncrono no bloqueante de confirmación de WhatsApp
-    import('@/lib/whatsapp/whatsapp-service')
-      .then(({ WhatsAppService }) => {
-        WhatsAppService.sendAppointmentConfirmation(appointment.id).catch((err) => {
-          console.error('Error enviando confirmación de WhatsApp:', err)
-        })
-      })
-      .catch(() => {})
+    // Envío confiable de confirmación de WhatsApp antes de finalizar la petición serverless
+    try {
+      const { WhatsAppService } = await import('@/lib/whatsapp/whatsapp-service')
+      await WhatsAppService.sendAppointmentConfirmation(appointment.id)
+    } catch (err) {
+      console.error('Error enviando confirmación de WhatsApp:', err)
+    }
 
     // Disparo asíncrono no bloqueante de confirmación por correo si el cliente tiene email registrado
     const clientEmailToSend =

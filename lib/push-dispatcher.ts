@@ -229,11 +229,11 @@ export async function dispatchAppointmentNotification(
       }
     }
 
-    // 5. WhatsApp Fallback Integration (Graceful & Non-blocking)
+    // 5. WhatsApp Integration: La confirmación transaccional se gestiona directamente en el punto de origen
+    // (BookingEngine, conversation-engine o API públicas) con deduplicación e idempotencia.
+    // Evitamos duplicar llamadas concurrentes aquí.
     try {
-      if (params.eventType === 'APPOINTMENT_CREATED') {
-        await WhatsAppService.sendAppointmentConfirmation(appointment.id)
-      } else if (params.eventType === 'APPOINTMENT_CANCELLED') {
+      if (params.eventType === 'APPOINTMENT_CANCELLED') {
         await WhatsAppService.sendAppointmentCancellation(appointment.id)
       } else if (params.eventType === 'APPOINTMENT_RESCHEDULED') {
         await WhatsAppService.sendAppointmentRescheduled(
@@ -242,7 +242,6 @@ export async function dispatchAppointmentNotification(
         )
       }
     } catch (waErr: any) {
-      // WhatsApp failures MUST NOT fail push or booking
       console.warn('[PushDispatcher] WhatsApp auto-dispatch skipped or failed:', waErr.message)
     }
 

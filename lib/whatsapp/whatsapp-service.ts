@@ -1,4 +1,10 @@
 import { getPublicPageUrl } from '@/lib/url'
+import {
+  formatDateTimeLocalized,
+  resolveBusinessTimeZone,
+  DEFAULT_BUSINESS_TIMEZONE
+} from '@/lib/timezone'
+import { buildSecureBookingManagementUrl } from '@/lib/booking/booking-token'
 import { prisma } from '../prisma'
 import { MetaCloudProvider } from './meta-provider'
 import { WhatsAppInteractiveMessageSpec, WhatsAppSendResult } from './types'
@@ -105,28 +111,10 @@ export class WhatsAppService {
   }
 
   /**
-   * Formatea fecha y hora en español utilizando la zona horaria de Colombia
+   * Formatea fecha y hora en español utilizando la zona horaria del negocio
    */
-  static formatDateTime(date: Date, timeZone = 'America/Bogota') {
-    const formattedDate = new Intl.DateTimeFormat('es-CO', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      timeZone
-    }).format(date)
-
-    const formattedTime = new Intl.DateTimeFormat('es-CO', {
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: true,
-      timeZone
-    }).format(date)
-
-    return {
-      formattedDate: formattedDate.charAt(0).toUpperCase() + formattedDate.slice(1),
-      formattedTime
-    }
+  static formatDateTime(date: Date, timeZone = DEFAULT_BUSINESS_TIMEZONE) {
+    return formatDateTimeLocalized(date, timeZone)
   }
 
   /**
@@ -524,7 +512,8 @@ export class WhatsAppService {
           service: true,
           business: {
             include: {
-              whatsAppIntegration: true
+              whatsAppIntegration: true,
+              page: true,
             }
           }
         }
@@ -559,12 +548,12 @@ export class WhatsAppService {
           ? 'CONFIRMATION_HOLD'
           : 'CONFIRMATION_APPROVED'
 
-      // Deduplicación por etapa (reserva temporal vs confirmación definitiva)
+      // Deduplicación idempotente robusta: si ya se envió (o está procesándose) un mensaje con este tag para esta cita
       const existingSentLog = await prisma.whatsAppMessageLog.findFirst({
         where: {
           appointmentId: appt.id,
           direction: 'OUTBOUND',
-          status: 'SENT',
+          status: { in: ['SENT', 'DELIVERED', 'READ'] },
           rawPayload: {
             path: ['tag'],
             equals: confirmationTag,
@@ -581,8 +570,19 @@ export class WhatsAppService {
         return { success: false, error: 'El cliente no tiene un teléfono válido registrado' }
       }
 
-      const { formattedDate, formattedTime } = this.formatDateTime(new Date(appt.date))
-      const reservationUrl = getPublicPageUrl(appt.business.slug)
+      // Zona horaria de la barbería para formateo riguroso y exacto
+      const businessTz = resolveBusinessTimeZone(appt.business?.page?.theme || DEFAULT_BUSINESS_TIMEZONE)
+      const { formattedDate, formattedTime } = this.formatDateTime(new Date(appt.date), businessTz)
+      
+      // Enlace seguro criptográfico con token de autogestión
+      const secureManagementUrl = buildSecureBookingManagementUrl({
+        slug: appt.business.slug,
+        appointmentId: appt.id,
+        businessId: appt.businessId,
+        reservationCode: appt.reservationCode,
+        appointmentDate: new Date(appt.date),
+      })
+      const reservationUrl = secureManagementUrl
       const serviceDisplay = financials.serviceNamesJoined || appt.service?.name || 'Servicio Barbería'
       const totalPriceDisplay = `$${Number(financials.totalPrice).toLocaleString('es-CO')}`
       const barberName = appt.barber?.name || 'Barbero Asignado'
@@ -658,7 +658,7 @@ ${reservationUrl}`
           sub_type: 'url' as const,
           index: 0,
           parameters: [
-            { type: 'text' as const, text: appt.business.slug }
+            { type: 'text' as const, text: `${appt.business.slug}?reserva=${encodeURIComponent(appt.reservationCode)}` }
           ]
         }
       ]
@@ -723,7 +723,8 @@ ${reservationUrl}`
           service: true,
           business: {
             include: {
-              whatsAppIntegration: true
+              whatsAppIntegration: true,
+              page: true,
             }
           }
         }
@@ -881,7 +882,8 @@ ${reservationUrl}`
           service: true,
           business: {
             include: {
-              whatsAppIntegration: true
+              whatsAppIntegration: true,
+              page: true,
             }
           }
         }
@@ -956,7 +958,7 @@ ${reservationUrl}`
           sub_type: 'url' as const,
           index: 0,
           parameters: [
-            { type: 'text' as const, text: appt.business.slug }
+            { type: 'text' as const, text: `${appt.business.slug}?reserva=${encodeURIComponent(appt.reservationCode)}` }
           ]
         }
       ]
@@ -989,7 +991,8 @@ ${reservationUrl}`
           service: true,
           business: {
             include: {
-              whatsAppIntegration: true
+              whatsAppIntegration: true,
+              page: true,
             }
           }
         }
@@ -1051,7 +1054,7 @@ ${reservationUrl}`
           sub_type: 'url' as const,
           index: 0,
           parameters: [
-            { type: 'text' as const, text: appt.business.slug }
+            { type: 'text' as const, text: `${appt.business.slug}?reserva=${encodeURIComponent(appt.reservationCode)}` }
           ]
         }
       ]
@@ -1084,7 +1087,8 @@ ${reservationUrl}`
           service: true,
           business: {
             include: {
-              whatsAppIntegration: true
+              whatsAppIntegration: true,
+              page: true,
             }
           }
         }

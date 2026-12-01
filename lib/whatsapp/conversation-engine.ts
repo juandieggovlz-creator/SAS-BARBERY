@@ -1,4 +1,11 @@
 import { getPublicPageUrl } from '@/lib/url'
+import {
+  createZonedDate,
+  getZonedDateParts,
+  DEFAULT_BUSINESS_TIMEZONE,
+  resolveBusinessTimeZone
+} from '@/lib/timezone'
+import { buildSecureBookingManagementUrl } from '@/lib/booking/booking-token'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../prisma'
 import { WhatsAppAvailabilityHelper } from './availability-helper'
@@ -1584,7 +1591,9 @@ export class WhatsAppConversationEngine {
         ) {
           const [year, month, day] = conv.selectedDate!.split('-').map(Number)
           const [hour, min] = conv.selectedTime!.split(':').map(Number)
-          const appointmentDate = new Date(year, month - 1, day, hour, min, 0)
+          // Usar zona horaria de la barbería para que 9:00 AM guarde el instante UTC exacto
+          const businessTz = resolveBusinessTimeZone((targetBranch as any)?.page?.theme || DEFAULT_BUSINESS_TIMEZONE)
+          const appointmentDate = createZonedDate(year, month, day, hour, min, 0, 0, businessTz)
 
           try {
             if (conv.selectedAppointmentId) {
@@ -1659,7 +1668,14 @@ export class WhatsAppConversationEngine {
 
             await WhatsAppService.sendAppointmentConfirmation(newAppointment.id)
 
-            const manageUrl = buildBookingWebUrl(targetBranch.slug, newAppointment.reservationCode)
+            // Enlace seguro con token criptográfico
+            const manageUrl = buildSecureBookingManagementUrl({
+              slug: targetBranch.slug,
+              appointmentId: newAppointment.id,
+              businessId: targetBusinessId,
+              reservationCode: newAppointment.reservationCode,
+              appointmentDate: newAppointment.date,
+            })
             const postConfirmSpec: WhatsAppInteractiveMessageSpec = {
               type: 'button',
               bodyText: `🎉 *¡Reserva registrada en ${targetBranch.name}!*\n\n🔖 *Código:* ${newAppointment.reservationCode}\n📲 *Gestionar en web:* ${manageUrl}`,

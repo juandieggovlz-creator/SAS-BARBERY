@@ -45,6 +45,7 @@ import {
   ImmersiveGalleryShowcase,
 } from '@/components/public/ImmersiveCatalog'
 import { CinematicBookingWidget } from '@/components/public/CinematicBookingWidget'
+import { ManageAppointmentModal } from '@/components/public/ManageAppointmentModal'
 import { BANNER_PRESETS, DEFAULT_HERO_BANNER, getCoverById, resolveCoverBannerUrl } from '@/components/public/BannerPresets'
 import {
   GalleryItem,
@@ -157,6 +158,11 @@ export default function PublicBusinessPage() {
   const [bookingSuccess, setBookingSuccess] = useState<any | null>(null)
   const [bookingError, setBookingError] = useState<string | null>(null)
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | 'cancelacion' | 'anticipos' | 'datos' | null>(null)
+  const [manageModalData, setManageModalData] = useState<{ open: boolean; reservationCode: string | null; token: string | null }>({
+    open: false,
+    reservationCode: null,
+    token: null,
+  })
 
   const [navScrolled, setNavScrolled] = useState(false)
   const [logoLoadError, setLogoLoadError] = useState(false)
@@ -213,6 +219,20 @@ export default function PublicBusinessPage() {
       }
     }
     fetchBusiness()
+
+    // ── Detección de parámetros de autogestión de reserva (?reserva=... o ?token=...) ──
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search)
+      const resCode = sp.get('reserva')
+      const tkn = sp.get('token')
+      if (resCode || tkn) {
+        setManageModalData({
+          open: true,
+          reservationCode: resCode,
+          token: tkn,
+        })
+      }
+    }
 
     // ── Sincronización entre pestañas (BroadcastChannel) ──
     let channel: BroadcastChannel | null = null
@@ -2547,6 +2567,21 @@ export default function PublicBusinessPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modal de Autogestión de Reserva */}
+      {manageModalData.open && (
+        <ManageAppointmentModal
+          slug={slug as string}
+          reservationCode={manageModalData.reservationCode}
+          token={manageModalData.token}
+          onClose={() => setManageModalData({ open: false, reservationCode: null, token: null })}
+          brandColors={{
+            primary: theme.primary,
+            secondary: theme.secondary,
+            accent: colors.accent,
+          }}
+        />
       )}
 
       {/* Botón Flotante de WhatsApp (Visible solo si está habilitado y tiene número válido) */}

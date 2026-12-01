@@ -15,6 +15,11 @@ import { randomBytes } from 'crypto'
 import { PaymentMethod } from '@prisma/client'
 import { parseSchedule } from '@/lib/schedule'
 import {
+  getBogotaDayBounds,
+  getZonedDateParts,
+  normalizeBookingDateInput,
+} from '@/lib/timezone'
+import {
   expireStaleHoldsForBusiness,
   getEffectiveAppointmentDuration,
   resolveEffectiveShiftForBarber,
@@ -178,8 +183,8 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
   const totalPrice = bookedServices.reduce((sum, s) => sum + s.price, 0)
   const totalDuration = bookedServices.reduce((sum, s) => sum + s.duration, 0)
 
-  // 4. Validar fecha y hora
-  const appointmentStart = date instanceof Date ? date : new Date(date)
+  // 4. Validar fecha y hora en zona horaria operativa (America/Bogota)
+  const appointmentStart = normalizeBookingDateInput(date)
   if (isNaN(appointmentStart.getTime())) {
     throw new BookingEngineError('La fecha y hora seleccionadas no son válidas.', 400, 'INVALID_DATE')
   }
@@ -194,15 +199,16 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
   }
 
   const appointmentEnd = new Date(appointmentStart.getTime() + totalDuration * 60 * 1000)
-  const year = appointmentStart.getFullYear()
-  const month = appointmentStart.getMonth()
-  const day = appointmentStart.getDate()
-  const dayOfWeek = appointmentStart.getDay()
-  const startOfDay = new Date(year, month, day, 0, 0, 0)
-  const endOfDay = new Date(year, month, day, 23, 59, 59)
-  const dateDayKey = `${year}-${pad(month + 1)}-${pad(day)}`
-  const reqTimeStr = `${pad(appointmentStart.getHours())}:${pad(appointmentStart.getMinutes())}`
-  const reqEndTimeStr = `${pad(appointmentEnd.getHours())}:${pad(appointmentEnd.getMinutes())}`
+  const startParts = getZonedDateParts(appointmentStart)
+  const endParts = getZonedDateParts(appointmentEnd)
+  const dayBounds = getBogotaDayBounds(startParts.dateStr)!
+  const dayOfWeek = startParts.dayOfWeek
+  const startOfDay = dayBounds.startOfDay
+  const endOfDay = dayBounds.endOfDay
+  const dateDayKey = startParts.dateStr
+  const reqTimeStr = startParts.timeStr
+  const reqEndTimeStr =
+    endParts.dateStr !== startParts.dateStr ? '23:59' : endParts.timeStr
 
   // Verificar horario general de la barbería
   const parsedBusinessSchedule = business.page?.businessHours
@@ -525,7 +531,7 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
         console.warn('[BookingEngine] Error en dispatchAppointmentNotification:', err)
       })
     })
-    .catch(() => {})
+    .catch(() => { })
 
   return result
 }
@@ -792,10 +798,10 @@ export async function verifyAppointmentDeposit(input: VerifyDepositInput) {
     }
 
     const rawMethodStr = String(paymentMethod || 'TRANSFER').toUpperCase()
-    const validPrismaMethod: PaymentMethod = 
+    const validPrismaMethod: PaymentMethod =
       rawMethodStr === 'CASH' ? 'CASH' :
-      rawMethodStr === 'CARD' ? 'CARD' :
-      rawMethodStr === 'OTHER' ? 'OTHER' : 'TRANSFER'
+        rawMethodStr === 'CARD' ? 'CARD' :
+          rawMethodStr === 'OTHER' ? 'OTHER' : 'TRANSFER'
 
     const updatedMeta: AppointmentBookingMeta = {
       ...meta,
@@ -889,9 +895,9 @@ export async function verifyAppointmentDeposit(input: VerifyDepositInput) {
     // Notificar confirmación por WhatsApp de forma asíncrona
     import('@/lib/whatsapp/whatsapp-service')
       .then(({ WhatsAppService }) => {
-        WhatsAppService.sendAppointmentConfirmation(updated.id).catch(() => {})
+        WhatsAppService.sendAppointmentConfirmation(updated.id).catch(() => { })
       })
-      .catch(() => {})
+      .catch(() => { })
 
     return {
       idempotent: false,
@@ -1002,7 +1008,7 @@ export async function rescheduleCentralizedBooking(params: {
     throw new BookingEngineError('Cita no encontrada.', 404, 'NOT_FOUND')
   }
 
-  const targetDate = newDate instanceof Date ? newDate : new Date(newDate)
+  const targetDate = normalizeBookingDateInput(newDate)
   if (isNaN(targetDate.getTime())) {
     throw new BookingEngineError('Nueva fecha inválida.', 400, 'INVALID_DATE')
   }
@@ -1067,15 +1073,16 @@ export async function rescheduleCentralizedBooking(params: {
 
   const duration = customMultiServiceDuration ?? getEffectiveAppointmentDuration(currentAppt)
   const targetEnd = new Date(targetDate.getTime() + duration * 60 * 1000)
-  const year = targetDate.getFullYear()
-  const month = targetDate.getMonth()
-  const day = targetDate.getDate()
-  const dayOfWeek = targetDate.getDay()
-  const startOfDay = new Date(year, month, day, 0, 0, 0)
-  const endOfDay = new Date(year, month, day, 23, 59, 59)
-  const dateDayKey = `${year}-${pad(month + 1)}-${pad(day)}`
-  const reqTimeStr = `${pad(targetDate.getHours())}:${pad(targetDate.getMinutes())}`
-  const reqEndTimeStr = `${pad(targetEnd.getHours())}:${pad(targetEnd.getMinutes())}`
+  const targetStartParts = getZonedDateParts(targetDate)
+  const targetEndParts = getZonedDateParts(targetEnd)
+  const targetDayBounds = getBogotaDayBounds(targetStartParts.dateStr)!
+  const dayOfWeek = targetStartParts.dayOfWeek
+  const startOfDay = targetDayBounds.startOfDay
+  const endOfDay = targetDayBounds.endOfDay
+  const dateDayKey = targetStartParts.dateStr
+  const reqTimeStr = targetStartParts.timeStr
+  const reqEndTimeStr =
+    targetEndParts.dateStr !== targetStartParts.dateStr ? '23:59' : targetEndParts.timeStr
 
   const parsedBusinessSchedule = currentAppt.business.page?.businessHours
     ? parseSchedule(currentAppt.business.page.businessHours)
@@ -1206,7 +1213,7 @@ export async function rescheduleCentralizedBooking(params: {
         console.warn('[BookingEngine] Error en dispatchAppointmentNotification reprogramación:', err)
       })
     })
-    .catch(() => {})
+    .catch(() => { })
 
   return updated
 }

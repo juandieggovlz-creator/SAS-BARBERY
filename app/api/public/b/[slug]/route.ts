@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { extractMotionConfigFromPage } from '@/lib/motion-presets'
 import { parseBusinessDepositConfig } from '@/lib/booking/deposit-config'
 import { getEffectiveSubscription } from '@/lib/commercial-permissions'
+import { evaluateBusinessBookingReadiness } from '@/lib/sync/availability-engine'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -88,7 +89,10 @@ export async function GET(
       ...depositConfig.paymentMethods,
     }
 
-    const effectiveSub = await getEffectiveSubscription(business.id)
+    const [effectiveSub, readiness] = await Promise.all([
+      getEffectiveSubscription(business.id),
+      evaluateBusinessBookingReadiness(business.id),
+    ])
 
     return NextResponse.json(
       {
@@ -99,6 +103,12 @@ export async function GET(
           isSandbox: effectiveSub.isSandbox,
           isSuspended: effectiveSub.isSuspended,
           statusLabel: effectiveSub.statusLabel
+        },
+        bookingReadiness: {
+          ready: readiness.ready,
+          code: readiness.primaryReasonCode,
+          clientMessage: readiness.clientMessage,
+          nextAvailableDate: readiness.nextAvailableDate,
         },
         depositInstructions: depositConfig.cleanInstructions,
         advancePaymentConfig,

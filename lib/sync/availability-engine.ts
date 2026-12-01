@@ -1,10 +1,9 @@
 /**
- * BarberOS Availability Engine
- * ============================
- * Motor unificado de disponibilidad - Fuente única de la verdad.
+ * BarberOS Availability & Readiness Engine
+ * ========================================
+ * Motor unificado de disponibilidad y diagnóstico operativo — Fuente única de la verdad.
  * Usado por la API web pública, el dashboard del propietario/barbero y el bot de WhatsApp.
- * Consulta en tiempo real: BusinessPage (horarios del local) + Service + Barber +
- * BarberSchedule + BarberBlock + Appointment (incluyendo reservas temporales y multi-servicios).
+ * Opera estrictamente en la zona horaria del negocio (`America/Bogota` · UTC-05:00).
  */
 
 import { prisma } from '../prisma'
@@ -13,8 +12,14 @@ import {
   parseAppointmentNotesAndMeta,
   serializeAppointmentNotesWithMeta,
 } from '../booking/booking-metadata'
+import {
+  createBogotaDate,
+  DEFAULT_BUSINESS_TIMEZONE,
+  getBogotaDayBounds,
+  getZonedDateParts,
+} from '../timezone'
+import { canUsePublicBooking } from '../commercial-permissions'
 
-// Types
 export interface AvailableSlot {
   timeStr: string
   displayTime: string
@@ -53,7 +58,68 @@ export interface LiveBusinessData {
   lastFetchedAt: string
 }
 
-// Helpers
+export type AvailabilityReasonCode =
+  | 'AVAILABLE'
+  | 'NO_BARBERS_REGISTERED'
+  | 'BARBERS_INACTIVE'
+  | 'BARBERS_UNASSIGNED_TO_BRANCH'
+  | 'BARBERS_WITHOUT_SCHEDULE'
+  | 'NO_COMPATIBLE_PROFESSIONALS'
+  | 'BUSINESS_CLOSED'
+  | 'SLOTS_FULLY_BOOKED'
+  | 'INSUFFICIENT_DURATION'
+  | 'DATE_OUT_OF_RANGE'
+  | 'INTERNAL_ERROR'
+
+export interface NextAvailableDateSuggestion {
+  dateStr: string
+  displayDate: string
+  shortTitle: string
+  firstSlotTime: string
+  totalSlots: number
+}
+
+export interface AvailabilityDiagnosticResult {
+  code: AvailabilityReasonCode
+  isConfigurationIssue: boolean
+  clientMessage: string
+  ownerMessage: string
+  ownerActionUrl?: string
+  ownerActionLabel?: string
+  slots: AvailableSlot[]
+  webSlots: SlotForWeb[]
+}
+
+export interface BusinessReadinessCheckItem {
+  key: 'branch' | 'services' | 'barbers' | 'schedules' | 'availability'
+  label: string
+  ok: boolean
+  detail: string
+  actionUrl?: string
+  actionLabel?: string
+}
+
+export interface BusinessReadinessIssue {
+  code: string
+  severity: 'critical' | 'warning'
+  title: string
+  description: string
+  actionUrl: string
+  actionLabel: string
+}
+
+export interface BusinessBookingReadiness {
+  ready: boolean
+  primaryReasonCode: AvailabilityReasonCode | 'NO_SERVICES' | 'SUBSCRIPTION_INACTIVE' | 'READY'
+  clientMessage: string
+  ownerSummary: string
+  checks: BusinessReadinessCheckItem[]
+  issues: BusinessReadinessIssue[]
+  nextAvailableDate: NextAvailableDateSuggestion | null
+}
+
+const MAX_BOOKING_DAYS_AHEAD = 90
+
 function pad(n: number): string {
   return n.toString().padStart(2, '0')
 }
@@ -65,38 +131,64 @@ export function format12Hour(timeStr: string): string {
   return `${displayH}:${pad(m)} ${period}`
 }
 
-export function getNextDates(daysAhead = 7) {
-  const dates = []
-  const now = new Date()
-  const weekdayNames = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
-  const monthNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
+const WEEKDAY_NAMES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
+const SHORT_WEEKDAYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
+const SHORT_MONTH_NAMES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
 
-  for (let i = 0; i < daysAhead; i++) {
-    const d = new Date(now)
-    d.setDate(now.getDate() + i)
-    const year = d.getFullYear()
-    const month = pad(d.getMonth() + 1)
-    const day = pad(d.getDate())
-    const dateStr = `${year}-${month}-${day}`
+export function formatDisplayDateInSpanish(dateStr: string, nowRef: Date = new Date()): {
+  displayDate: string
+  shortTitle: string
+} {
+  const bounds = getBogotaDayBounds(dateStr)
+  if (!bounds) return { displayDate: dateStr, shortTitle: dateStr }
 
-    let prefix = ''
-    if (i === 0) prefix = 'Hoy - '
-    else if (i === 1) prefix = 'Mañana - '
+  const todayParts = getZonedDateParts(nowRef, DEFAULT_BUSINESS_TIMEZONE)
+  const tomorrowInstant = createBogotaDate(todayParts.year, todayParts.month, todayParts.day + 1, 12, 0, 0)
+  const tomorrowParts = getZonedDateParts(tomorrowInstant, DEFAULT_BUSINESS_TIMEZONE)
 
-    const displayDate = `${prefix}${weekdayNames[d.getDay()]}, ${d.getDate()} de ${monthNames[d.getMonth()]}`
-    dates.push({ dateStr, displayDate, dayOfWeek: d.getDay() })
+  let prefix = ''
+  if (dateStr === todayParts.dateStr) prefix = 'Hoy - '
+  else if (dateStr === tomorrowParts.dateStr) prefix = 'Mañana - '
+
+  const wdFull = WEEKDAY_NAMES[bounds.dayOfWeek]
+  const wdShort = SHORT_WEEKDAYS[bounds.dayOfWeek]
+  const mShort = SHORT_MONTH_NAMES[bounds.month - 1]
+
+  const displayDate = `${prefix}${wdFull}, ${bounds.day} de ${mShort}`
+  const shortTitle =
+    dateStr === todayParts.dateStr
+      ? `Hoy · ${wdShort} ${bounds.day} ${mShort}`
+      : dateStr === tomorrowParts.dateStr
+      ? `Mañana · ${wdShort} ${bounds.day} ${mShort}`
+      : `${wdShort} ${bounds.day} de ${mShort}`
+
+  return { displayDate, shortTitle }
+}
+
+/**
+ * Genera los próximos `daysAhead` días en hora exacta de Colombia (`America/Bogota`).
+ */
+export function getNextDates(daysAhead = 7, startOffsetDays = 0, nowRef: Date = new Date()) {
+  const dates: Array<{ dateStr: string; displayDate: string; shortTitle: string; dayOfWeek: number }> = []
+  const todayParts = getZonedDateParts(nowRef, DEFAULT_BUSINESS_TIMEZONE)
+
+  for (let i = startOffsetDays; i < startOffsetDays + daysAhead; i++) {
+    const targetNoon = createBogotaDate(todayParts.year, todayParts.month, todayParts.day + i, 12, 0, 0)
+    const p = getZonedDateParts(targetNoon, DEFAULT_BUSINESS_TIMEZONE)
+    const { displayDate, shortTitle } = formatDisplayDateInSpanish(p.dateStr, nowRef)
+    dates.push({
+      dateStr: p.dateStr,
+      displayDate,
+      shortTitle,
+      dayOfWeek: p.dayOfWeek,
+    })
   }
 
   return dates
 }
 
 /**
- * Libera de forma perezosa (sin depender de cron jobs frecuentes en Vercel Hobby)
- * las reservas temporales cuyo plazo para adjuntar comprobante (`holdExpiresAt`)
- * ya venció, SIEMPRE Y CUANDO:
- *  - No tengan anticipo pagado (`depositPaid === false`)
- *  - No hayan enviado ya un comprobante (`depositStatus !== 'PROOF_SUBMITTED'` y `!proofUrl`)
- *  - No estén aprobadas (`depositStatus !== 'APPROVED'`)
+ * Libera de forma perezosa las reservas temporales cuyo plazo para adjuntar comprobante (`holdExpiresAt`) ya venció.
  */
 export async function expireStaleHoldsForBusiness(businessId: string): Promise<number> {
   try {
@@ -119,11 +211,7 @@ export async function expireStaleHoldsForBusiness(businessId: string): Promise<n
     let expiredCount = 0
     for (const appt of pendingWithDeposit) {
       const { cleanNotes, meta } = parseAppointmentNotesAndMeta(appt.notes)
-      if (
-        meta.depositStatus === 'TEMP_HOLD' &&
-        !meta.proofUrl &&
-        meta.holdExpiresAt
-      ) {
+      if (meta.depositStatus === 'TEMP_HOLD' && !meta.proofUrl && meta.holdExpiresAt) {
         const expDate = new Date(meta.holdExpiresAt)
         if (!isNaN(expDate.getTime()) && expDate.getTime() < now.getTime()) {
           const updatedMeta = {
@@ -162,9 +250,6 @@ export interface GetSlotsParams {
   excludeAppointmentId?: string | null
 }
 
-/**
- * Obtiene la duración efectiva de una cita (incluyendo multi-servicios en metadata)
- */
 export function getEffectiveAppointmentDuration(appt: {
   notes?: string | null
   service?: { duration?: number | null } | null
@@ -176,17 +261,11 @@ export function getEffectiveAppointmentDuration(appt: {
   return Number(appt.service?.duration || 30)
 }
 
-/**
- * Resuelve el horario laboral efectivo de un barbero en un día de la semana,
- * respetando primero el cierre general de la barbería (`BusinessPage.businessHours`)
- * y usando el horario del negocio como respaldo si el barbero aún no tiene fila en `BarberSchedule`.
- */
 export function resolveEffectiveShiftForBarber(
   barberSchedules: { dayOfWeek: number; startTime: string; endTime: string; isWorking: boolean }[],
   dayOfWeek: number,
   businessDaySchedule?: { isOpen: boolean; openTime: string; closeTime: string } | null
 ): { isWorking: boolean; startTime: string; endTime: string } {
-  // Si la barbería tiene configurado ese día como CERRADO a nivel negocio, no hay atención
   if (businessDaySchedule && !businessDaySchedule.isOpen) {
     return { isWorking: false, startTime: '08:00', endTime: '20:00' }
   }
@@ -196,7 +275,6 @@ export function resolveEffectiveShiftForBarber(
     if (!barberSched.isWorking) {
       return { isWorking: false, startTime: barberSched.startTime, endTime: barberSched.endTime }
     }
-    // Intersectar con horario de apertura de la barbería si existe
     let startTime = barberSched.startTime
     let endTime = barberSched.endTime
     if (businessDaySchedule && businessDaySchedule.isOpen) {
@@ -206,7 +284,6 @@ export function resolveEffectiveShiftForBarber(
     return { isWorking: startTime < endTime, startTime, endTime }
   }
 
-  // Fallback: si el barbero no tiene BarberSchedule explícito para este día, hereda el horario del local
   if (businessDaySchedule) {
     return {
       isWorking: businessDaySchedule.isOpen,
@@ -218,8 +295,13 @@ export function resolveEffectiveShiftForBarber(
   return { isWorking: true, startTime: '08:00', endTime: '20:00' }
 }
 
-// Motor principal - slot por slot - para WhatsApp (1 barbero por franja)
-export async function getAvailableSlots(params: GetSlotsParams): Promise<AvailableSlot[]> {
+/**
+ * Motor unificado con diagnóstico exacto de disponibilidad.
+ * Diferencia configuración incompleta, día cerrado, duración insuficiente, fecha fuera de rango y cupos llenos.
+ */
+export async function diagnoseSlotAvailability(
+  params: GetSlotsParams
+): Promise<AvailabilityDiagnosticResult> {
   const {
     businessId,
     serviceId,
@@ -230,281 +312,864 @@ export async function getAvailableSlots(params: GetSlotsParams): Promise<Availab
     excludeAppointmentId,
   } = params
 
-  await expireStaleHoldsForBusiness(businessId)
+  try {
+    await expireStaleHoldsForBusiness(businessId)
 
-  const [service, businessPage] = await Promise.all([
-    prisma.service.findUnique({ where: { id: serviceId } }),
-    prisma.businessPage.findUnique({
+    const bounds = getBogotaDayBounds(dateStr)
+    if (!bounds) {
+      return {
+        code: 'DATE_OUT_OF_RANGE',
+        isConfigurationIssue: false,
+        clientMessage: 'La fecha seleccionada no es válida. Por favor elige una fecha del calendario.',
+        ownerMessage: `Formato de fecha inválido recibido: "${dateStr}".`,
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    const now = new Date()
+    const todayParts = getZonedDateParts(now, DEFAULT_BUSINESS_TIMEZONE)
+    const todayStart = createBogotaDate(todayParts.year, todayParts.month, todayParts.day, 0, 0, 0)
+    const maxAllowedDate = createBogotaDate(
+      todayParts.year,
+      todayParts.month,
+      todayParts.day + MAX_BOOKING_DAYS_AHEAD,
+      23,
+      59,
+      59
+    )
+
+    if (bounds.endOfDay.getTime() < todayStart.getTime()) {
+      return {
+        code: 'DATE_OUT_OF_RANGE',
+        isConfigurationIssue: false,
+        clientMessage: 'No es posible agendar en una fecha pasada. Por favor elige una fecha a partir de hoy.',
+        ownerMessage: 'Consulta de disponibilidad sobre una fecha pasada.',
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    if (bounds.startOfDay.getTime() > maxAllowedDate.getTime()) {
+      return {
+        code: 'DATE_OUT_OF_RANGE',
+        isConfigurationIssue: false,
+        clientMessage: `Por el momento solo habilitamos reservas con hasta ${MAX_BOOKING_DAYS_AHEAD} días de anticipación.`,
+        ownerMessage: `La fecha ${dateStr} supera la ventana máxima permitida de ${MAX_BOOKING_DAYS_AHEAD} días.`,
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    const [business, service] = await Promise.all([
+      prisma.business.findUnique({
+        where: { id: businessId },
+        include: {
+          page: { select: { businessHours: true } },
+        },
+      }),
+      prisma.service.findUnique({ where: { id: serviceId } }),
+    ])
+
+    if (!business || ['SUSPENDED', 'CANCELLED'].includes(business.status)) {
+      return {
+        code: 'BUSINESS_CLOSED',
+        isConfigurationIssue: true,
+        clientMessage: 'En este momento la agenda en línea no se encuentra disponible. Comunícate directamente con nosotros.',
+        ownerMessage: 'El negocio o sede se encuentra suspendido o inactivo.',
+        ownerActionUrl: '/subscription',
+        ownerActionLabel: 'Revisar estado de cuenta',
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    if (!service || service.businessId !== businessId || !service.isActive) {
+      return {
+        code: 'NO_COMPATIBLE_PROFESSIONALS',
+        isConfigurationIssue: true,
+        clientMessage: 'El servicio seleccionado ya no se encuentra disponible. Por favor elige otro servicio.',
+        ownerMessage: 'El servicio consultado está inactivo o no pertenece a esta sede.',
+        ownerActionUrl: '/services',
+        ownerActionLabel: 'Revisar catálogo de servicios',
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    // Inspeccionar barberos de la sede (todos los estados) para diferenciar falta de registro vs pendientes/inactivos
+    const allBranchBarbers = await prisma.barber.findMany({
       where: { businessId },
-      select: { businessHours: true },
+      include: {
+        schedules: true,
+        blocks: { where: { date: { gte: bounds.startOfDay, lte: bounds.endOfDay } } },
+        appointments: {
+          where: {
+            status: { in: ['PENDING', 'CONFIRMED', 'IN_PROGRESS'] },
+            date: { gte: bounds.startOfDay, lte: bounds.endOfDay },
+            ...(excludeAppointmentId ? { id: { not: excludeAppointmentId } } : {}),
+          },
+          include: { service: true },
+        },
+      },
+    })
+
+    if (allBranchBarbers.length === 0) {
+      // Comprobar si la empresa tiene barberos en otras sedes (no asignados a esta sede)
+      const otherBranchBarbersCount = business.companyId
+        ? await prisma.barber.count({
+            where: {
+              business: { companyId: business.companyId, id: { not: businessId } },
+              status: 'ACTIVE',
+            },
+          })
+        : 0
+
+      if (otherBranchBarbersCount > 0) {
+        return {
+          code: 'BARBERS_UNASSIGNED_TO_BRANCH',
+          isConfigurationIssue: true,
+          clientMessage:
+            'Por el momento esta sede está actualizando su equipo de profesionales. Nuestro equipo puede atenderte directamente si nos escribes.',
+          ownerMessage: `Esta sede (${business.name}) no tiene barberos asignados, aunque existen ${otherBranchBarbersCount} profesional(es) en otras sedes.`,
+          ownerActionUrl: '/barbers',
+          ownerActionLabel: 'Asignar barberos a la sede',
+          slots: [],
+          webSlots: [],
+        }
+      }
+
+      return {
+        code: 'NO_BARBERS_REGISTERED',
+        isConfigurationIssue: true,
+        clientMessage:
+          'Nuestra agenda en línea está terminando de configurarse en este momento. Si deseas atención inmediata, un asesor puede ayudarte.',
+        ownerMessage:
+          'No hay ningún barbero registrado en tu negocio. Registra y activa al menos un profesional para recibir reservas.',
+        ownerActionUrl: '/barbers',
+        ownerActionLabel: 'Registrar barbero',
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    const activeBranchBarbers = allBranchBarbers.filter((b) => b.status === 'ACTIVE')
+
+    if (activeBranchBarbers.length === 0) {
+      const pendingNames = allBranchBarbers
+        .filter((b) => b.status === 'PENDING')
+        .map((b) => b.name.trim())
+      const inactiveNames = allBranchBarbers
+        .filter((b) => b.status === 'INACTIVE')
+        .map((b) => b.name.trim())
+
+      const detailNames =
+        pendingNames.length > 0
+          ? `Barbero(s) en estado Pendiente de activación: ${pendingNames.join(', ')}.`
+          : `Barbero(s) desactivados: ${inactiveNames.join(', ')}.`
+
+      return {
+        code: 'BARBERS_INACTIVE',
+        isConfigurationIssue: true,
+        clientMessage:
+          'En este momento nuestros profesionales aún no tienen agenda habilitada en línea. Si deseas, un asesor de la barbería puede ayudarte directamente.',
+        ownerMessage: `No hay barberos activos en ${business.name}. ${detailNames} Actívalos en Equipo de Barberos para habilitar horarios.`,
+        ownerActionUrl: '/barbers',
+        ownerActionLabel: 'Activar barbero',
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    // Si se solicitó un barbero específico, validar que pertenezca a esta sede y esté activo
+    const normalizedBarberId =
+      barberId && barberId !== 'ANY' && barberId.trim() !== '' ? barberId.trim() : null
+
+    let candidateBarbers = activeBranchBarbers
+    if (normalizedBarberId) {
+      const targetBarber = allBranchBarbers.find((b) => b.id === normalizedBarberId)
+      if (!targetBarber) {
+        return {
+          code: 'BARBERS_UNASSIGNED_TO_BRANCH',
+          isConfigurationIssue: false,
+          clientMessage:
+            'El profesional seleccionado no atiende en esta sede. Puedes elegir otro profesional disponible.',
+          ownerMessage: 'El barbero consultado no está asignado a esta sede.',
+          ownerActionUrl: '/barbers',
+          ownerActionLabel: 'Revisar equipo',
+          slots: [],
+          webSlots: [],
+        }
+      }
+      if (targetBarber.status !== 'ACTIVE') {
+        return {
+          code: 'BARBERS_INACTIVE',
+          isConfigurationIssue: false,
+          clientMessage: `${targetBarber.name.trim()} no tiene agenda habilitada en este momento. Puedes seleccionar otro profesional disponible.`,
+          ownerMessage: `El barbero ${targetBarber.name.trim()} se encuentra en estado ${targetBarber.status}.`,
+          ownerActionUrl: '/barbers',
+          ownerActionLabel: 'Activar barbero',
+          slots: [],
+          webSlots: [],
+        }
+      }
+      candidateBarbers = [targetBarber]
+    }
+
+    // Verificar si ningún barbero candidato trabaja ningún día de la semana (sin horarios laborales activos)
+    const barbersWithAnyWorkingDay = candidateBarbers.filter((b) => {
+      if (b.schedules.length === 0) return true // hereda horario del local
+      return b.schedules.some((s) => s.isWorking && s.startTime < s.endTime)
+    })
+
+    if (barbersWithAnyWorkingDay.length === 0) {
+      return {
+        code: 'BARBERS_WITHOUT_SCHEDULE',
+        isConfigurationIssue: !normalizedBarberId,
+        clientMessage: normalizedBarberId
+          ? 'Este profesional no tiene turnos habilitados actualmente. Prueba seleccionando otro barbero.'
+          : 'Nuestros profesionales están actualizando sus horarios de atención. Comunícate con un asesor para ayudarte.',
+        ownerMessage:
+          'Los barberos activos tienen todos los días marcados como descanso o sin rango horario válido.',
+        ownerActionUrl: '/barbers',
+        ownerActionLabel: 'Configurar horarios de barberos',
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    // Verificar horario de apertura de la barbería ese día de la semana
+    const parsedBusinessSchedule = business.page?.businessHours
+      ? parseSchedule(business.page.businessHours)
+      : null
+    const businessDaySchedule = parsedBusinessSchedule
+      ? parsedBusinessSchedule.find((d) => d.dayIndex === bounds.dayOfWeek) || null
+      : null
+
+    if (businessDaySchedule && !businessDaySchedule.isOpen) {
+      return {
+        code: 'BUSINESS_CLOSED',
+        isConfigurationIssue: false,
+        clientMessage: `La barbería permanece cerrada los días ${businessDaySchedule.day}. Elige otro día de la semana.`,
+        ownerMessage: `El local está configurado como cerrado los ${businessDaySchedule.day}.`,
+        ownerActionUrl: '/webpage',
+        ownerActionLabel: 'Editar horarios del local',
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    // Verificar cierre programado / festivo en la sede
+    const branchClosure = await prisma.branchClosure.findFirst({
+      where: {
+        businessId,
+        startDate: { lte: bounds.endOfDay },
+        endDate: { gte: bounds.startOfDay },
+      },
+    })
+
+    if (branchClosure) {
+      const reasonSuffix = branchClosure.reason?.trim() ? ` (${branchClosure.reason.trim()})` : ''
+      return {
+        code: 'BUSINESS_CLOSED',
+        isConfigurationIssue: false,
+        clientMessage: `Nuestra sede permanecerá cerrada en esa fecha${reasonSuffix}. Por favor selecciona otro día.`,
+        ownerMessage: `Fecha cubierta por cierre programado de sede${reasonSuffix}.`,
+        ownerActionUrl: '/branches',
+        ownerActionLabel: 'Ver cierres programados',
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    const durationToUse =
+      customDurationMinutes && customDurationMinutes > 0 ? customDurationMinutes : service.duration
+    const serviceDurationMs = durationToUse * 60 * 1000
+    const minUnitMs = Math.min(slotIntervalMinutes, service.duration || 30) * 60 * 1000
+    const slotIntervalMs = slotIntervalMinutes * 60 * 1000
+
+    const availableMap = new Map<string, AvailableSlot>()
+    const webSlotMap = new Map<string, string[]>()
+
+    let anyBarberWorksToday = false
+    let anyShortGapFound = false
+
+    for (const barber of candidateBarbers) {
+      const daySchedules = barber.schedules.filter((s) => s.dayOfWeek === bounds.dayOfWeek)
+      const effectiveShift = resolveEffectiveShiftForBarber(
+        daySchedules,
+        bounds.dayOfWeek,
+        businessDaySchedule
+      )
+      if (!effectiveShift.isWorking) continue
+      anyBarberWorksToday = true
+
+      const [startH, startM] = effectiveShift.startTime.split(':').map(Number)
+      const [endH, endM] = effectiveShift.endTime.split(':').map(Number)
+      const shiftStart = createBogotaDate(bounds.year, bounds.month, bounds.day, startH, startM, 0)
+      const shiftEnd = createBogotaDate(bounds.year, bounds.month, bounds.day, endH, endM, 0)
+
+      // Si la jornada completa es más corta que la duración acumulada de los servicios
+      if (shiftEnd.getTime() - shiftStart.getTime() < serviceDurationMs) {
+        anyShortGapFound = true
+        continue
+      }
+
+      let cursor = new Date(shiftStart)
+
+      // Comprobar también si habría un hueco corto (p. ej. 30 min libres cuando pidió 55 min)
+      while (cursor.getTime() + minUnitMs <= shiftEnd.getTime()) {
+        const fitsRequestedDuration = cursor.getTime() + serviceDurationMs <= shiftEnd.getTime()
+        const checkEnd = fitsRequestedDuration
+          ? new Date(cursor.getTime() + serviceDurationMs)
+          : new Date(cursor.getTime() + minUnitMs)
+        const timeStr = `${pad(getZonedDateParts(cursor).hour)}:${pad(getZonedDateParts(cursor).minute)}`
+
+        let freeForWindow = cursor.getTime() >= now.getTime()
+
+        if (freeForWindow) {
+          for (const block of barber.blocks) {
+            const [bH, bM] = block.startTime.split(':').map(Number)
+            const [eH, eM] = block.endTime.split(':').map(Number)
+            const blockStart = createBogotaDate(bounds.year, bounds.month, bounds.day, bH, bM, 0)
+            const blockEnd = createBogotaDate(bounds.year, bounds.month, bounds.day, eH, eM, 0)
+            if (cursor < blockEnd && checkEnd > blockStart) {
+              freeForWindow = false
+              break
+            }
+          }
+        }
+
+        if (freeForWindow) {
+          for (const appt of barber.appointments) {
+            const apptStart = new Date(appt.date)
+            const apptDuration = getEffectiveAppointmentDuration(appt)
+            const apptEnd = new Date(apptStart.getTime() + apptDuration * 60 * 1000)
+            if (cursor < apptEnd && checkEnd > apptStart) {
+              freeForWindow = false
+              break
+            }
+          }
+        }
+
+        if (freeForWindow && fitsRequestedDuration) {
+          if (!availableMap.has(timeStr)) {
+            availableMap.set(timeStr, {
+              timeStr,
+              displayTime: format12Hour(timeStr),
+              barberId: barber.id,
+              barberName: barber.name.trim(),
+              dateObj: new Date(cursor),
+            })
+          }
+          const existingBarbers = webSlotMap.get(timeStr) || []
+          webSlotMap.set(timeStr, [...existingBarbers, barber.id])
+        } else if (!freeForWindow || !fitsRequestedDuration) {
+          // Verificar si una cita corta (minUnitMs) SÍ cabría en este instante para diagnosticar INSUFFICIENT_DURATION
+          if (cursor.getTime() >= now.getTime() && cursor.getTime() + minUnitMs <= shiftEnd.getTime()) {
+            const shortEnd = new Date(cursor.getTime() + minUnitMs)
+            const blockedByPause = barber.blocks.some((block) => {
+              const [bH, bM] = block.startTime.split(':').map(Number)
+              const [eH, eM] = block.endTime.split(':').map(Number)
+              const blockStart = createBogotaDate(bounds.year, bounds.month, bounds.day, bH, bM, 0)
+              const blockEnd = createBogotaDate(bounds.year, bounds.month, bounds.day, eH, eM, 0)
+              return cursor < blockEnd && shortEnd > blockStart
+            })
+            const blockedByAppt = barber.appointments.some((appt) => {
+              const apptStart = new Date(appt.date)
+              const apptDuration = getEffectiveAppointmentDuration(appt)
+              const apptEnd = new Date(apptStart.getTime() + apptDuration * 60 * 1000)
+              return cursor < apptEnd && shortEnd > apptStart
+            })
+            if (!blockedByPause && !blockedByAppt) {
+              anyShortGapFound = true
+            }
+          }
+        }
+
+        cursor = new Date(cursor.getTime() + slotIntervalMs)
+      }
+    }
+
+    const slots = Array.from(availableMap.values()).sort((a, b) => a.timeStr.localeCompare(b.timeStr))
+    const webSlots = Array.from(webSlotMap.entries())
+      .map(([time, barberIds]) => ({ time, barberIds }))
+      .sort((a, b) => a.time.localeCompare(b.time))
+
+    if (slots.length > 0) {
+      return {
+        code: 'AVAILABLE',
+        isConfigurationIssue: false,
+        clientMessage: `${slots.length} horarios disponibles.`,
+        ownerMessage: `${slots.length} turnos disponibles para ${dateStr}.`,
+        slots,
+        webSlots,
+      }
+    }
+
+    if (!anyBarberWorksToday) {
+      return {
+        code: 'BARBERS_WITHOUT_SCHEDULE',
+        isConfigurationIssue: false,
+        clientMessage: normalizedBarberId
+          ? 'El profesional seleccionado descansa en esta fecha. Prueba eligiendo otro día u otro barbero.'
+          : 'Nuestro equipo no tiene turnos programados para ese día. Por favor selecciona otra fecha.',
+        ownerMessage: `Ningún barbero activo labora el día seleccionado (${WEEKDAY_NAMES[bounds.dayOfWeek]}).`,
+        ownerActionUrl: '/barbers',
+        ownerActionLabel: 'Revisar turnos del equipo',
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    if (anyShortGapFound && durationToUse > 30) {
+      return {
+        code: 'INSUFFICIENT_DURATION',
+        isConfigurationIssue: false,
+        clientMessage: `Quedan espacios cortos ese día, pero no alcanzan los ${durationToUse} minutos continuos que requieren tus servicios seleccionados. Puedes elegir otra fecha, cambiar de barbero o ajustar los servicios.`,
+        ownerMessage: `Existen huecos parciales el ${dateStr}, pero ninguno cubre los ${durationToUse} min continuos requeridos.`,
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    const isToday = dateStr === todayParts.dateStr
+    return {
+      code: 'SLOTS_FULLY_BOOKED',
+      isConfigurationIssue: false,
+      clientMessage: isToday
+        ? 'Por hoy ya no quedan horarios disponibles o la jornada está por finalizar. Te sugerimos agendar para el próximo día disponible.'
+        : 'Todos los horarios para esa fecha ya se encuentran reservados. Elige otra fecha o prueba con otro profesional.',
+      ownerMessage: `Agenda completa o jornada finalizada para el ${dateStr}.`,
+      slots: [],
+      webSlots: [],
+    }
+  } catch (err) {
+    console.error('[AvailabilityEngine] Error interno diagnosticando disponibilidad:', err)
+    return {
+      code: 'INTERNAL_ERROR',
+      isConfigurationIssue: false,
+      clientMessage:
+        'Tuvimos un inconveniente temporal consultando los horarios. Por favor intenta de nuevo en unos segundos o habla con un asesor.',
+      ownerMessage:
+        err instanceof Error
+          ? `Error interno en motor de disponibilidad: ${err.message}`
+          : 'Error interno inesperado en motor de disponibilidad.',
+      slots: [],
+      webSlots: [],
+    }
+  }
+}
+
+/**
+ * Busca las próximas fechas con disponibilidad real verificada (>= 1 turno libre)
+ * evitando que el usuario entre en bucles de fechas vacías.
+ */
+export async function findNextAvailableDates(params: {
+  businessId: string
+  serviceId: string
+  barberId?: string | null
+  customDurationMinutes?: number
+  excludeAppointmentId?: string | null
+  startOffsetDays?: number
+  maxResults?: number
+  maxLookaheadDays?: number
+  excludeDateStr?: string | null
+}): Promise<{
+  dates: NextAvailableDateSuggestion[]
+  lastDiagnostic: AvailabilityDiagnosticResult | null
+}> {
+  const {
+    businessId,
+    serviceId,
+    barberId,
+    customDurationMinutes,
+    excludeAppointmentId,
+    startOffsetDays = 0,
+    maxResults = 6,
+    maxLookaheadDays = 21,
+    excludeDateStr,
+  } = params
+
+  const candidateDays = getNextDates(maxLookaheadDays, startOffsetDays)
+  const found: NextAvailableDateSuggestion[] = []
+  let lastDiagnostic: AvailabilityDiagnosticResult | null = null
+
+  for (const day of candidateDays) {
+    if (excludeDateStr && day.dateStr === excludeDateStr) continue
+
+    const diag = await diagnoseSlotAvailability({
+      businessId,
+      serviceId,
+      dateStr: day.dateStr,
+      barberId,
+      customDurationMinutes,
+      excludeAppointmentId,
+    })
+    lastDiagnostic = diag
+
+    // Si es un problema estructural de configuración, ningún día futuro tendrá turnos: cortar inmediatamente
+    if (diag.isConfigurationIssue) {
+      break
+    }
+
+    if (diag.slots.length > 0) {
+      found.push({
+        dateStr: day.dateStr,
+        displayDate: day.displayDate,
+        shortTitle: day.shortTitle,
+        firstSlotTime: diag.slots[0].displayTime,
+        totalSlots: diag.slots.length,
+      })
+      if (found.length >= maxResults) break
+    }
+  }
+
+  return { dates: found, lastDiagnostic }
+}
+
+/**
+ * Evalúa de forma integral si una barbería/sede está lista operativamente para recibir reservas
+ * tanto en la Página Web Pública como en WhatsApp, generando diagnósticos accionables para el propietario.
+ */
+export async function evaluateBusinessBookingReadiness(
+  businessId: string
+): Promise<BusinessBookingReadiness> {
+  const checks: BusinessReadinessCheckItem[] = []
+  const issues: BusinessReadinessIssue[] = []
+
+  const [business, commercialCheck] = await Promise.all([
+    prisma.business.findUnique({
+      where: { id: businessId },
+      include: {
+        page: { select: { businessHours: true } },
+        services: true,
+        barbers: { include: { schedules: true } },
+      },
     }),
+    canUsePublicBooking(businessId),
   ])
 
-  if (!service || service.businessId !== businessId || !service.isActive) return []
-
-  const durationToUse =
-    customDurationMinutes && customDurationMinutes > 0 ? customDurationMinutes : service.duration
-  const serviceDurationMs = durationToUse * 60 * 1000
-  const slotIntervalMs = slotIntervalMinutes * 60 * 1000
-  const [year, month, day] = dateStr.split('-').map(Number)
-  if (!year || !month || !day) return []
-
-  const dayOfWeek = new Date(year, month - 1, day).getDay()
-  const startOfDay = new Date(year, month - 1, day, 0, 0, 0)
-  const endOfDay = new Date(year, month - 1, day, 23, 59, 59)
-  const now = new Date()
-
-  // Verificar horario general de la barbería si está configurado
-  const parsedBusinessSchedule = businessPage?.businessHours
-    ? parseSchedule(businessPage.businessHours)
-    : null
-  const businessDaySchedule = parsedBusinessSchedule
-    ? parsedBusinessSchedule.find((d) => d.dayIndex === dayOfWeek) || null
-    : null
-
-  if (businessDaySchedule && !businessDaySchedule.isOpen) {
-    return []
+  if (!business) {
+    return {
+      ready: false,
+      primaryReasonCode: 'INTERNAL_ERROR',
+      clientMessage: 'Establecimiento no disponible en este momento.',
+      ownerSummary: 'No se encontró el registro del negocio.',
+      checks: [],
+      issues: [],
+      nextAvailableDate: null,
+    }
   }
 
-  // Si la sede tiene un cierre programado para este día/rango, retornar 0 slots
-  const branchClosure = await prisma.branchClosure.findFirst({
-    where: {
-      businessId,
-      startDate: { lte: endOfDay },
-      endDate: { gte: startOfDay },
-    },
+  // 1. Estado de Sede y Suscripción
+  const isBranchActive =
+    ['ACTIVE', 'TRIAL'].includes(business.status) && commercialCheck.allowed
+  checks.push({
+    key: 'branch',
+    label: 'Sede y plan activos',
+    ok: isBranchActive,
+    detail: isBranchActive
+      ? `${business.name} habilitada para recibir reservas`
+      : commercialCheck.reason || `Estado actual: ${business.status}`,
+    actionUrl: '/subscription',
+    actionLabel: 'Revisar membresía',
   })
-  if (branchClosure) {
-    return []
+
+  if (!isBranchActive) {
+    issues.push({
+      code: 'SUBSCRIPTION_INACTIVE',
+      severity: 'critical',
+      title: 'Reservas públicas deshabilitadas por estado de cuenta',
+      description:
+        commercialCheck.reason ||
+        'Activa o renueva tu suscripción para habilitar reservas en línea y por WhatsApp.',
+      actionUrl: '/subscription',
+      actionLabel: 'Ir a Membresía',
+    })
   }
 
-  const barbers = await prisma.barber.findMany({
-    where: {
-      businessId,
-      status: 'ACTIVE',
-      ...(barberId ? { id: barberId } : {}),
-    },
-    include: {
-      schedules: { where: { dayOfWeek } },
-      blocks: { where: { date: { gte: startOfDay, lte: endOfDay } } },
-      appointments: {
-        where: {
-          status: { in: ['PENDING', 'CONFIRMED', 'IN_PROGRESS'] },
-          date: { gte: startOfDay, lte: endOfDay },
-          ...(excludeAppointmentId ? { id: { not: excludeAppointmentId } } : {}),
-        },
-        include: { service: true },
-      },
-    },
+  // 2. Servicios activos
+  const activeServices = business.services.filter((s) => s.isActive)
+  const hasActiveServices = activeServices.length > 0
+  checks.push({
+    key: 'services',
+    label: 'Catálogo de servicios',
+    ok: hasActiveServices,
+    detail: hasActiveServices
+      ? `${activeServices.length} servicio${activeServices.length > 1 ? 's' : ''} activo${activeServices.length > 1 ? 's' : ''}`
+      : 'No tienes servicios activos creados',
+    actionUrl: '/services',
+    actionLabel: 'Configurar servicios',
   })
 
-  if (barbers.length === 0) return []
+  if (!hasActiveServices) {
+    issues.push({
+      code: 'NO_SERVICES',
+      severity: 'critical',
+      title: 'Falta registrar o activar al menos un servicio',
+      description:
+        'Tus clientes necesitan elegir al menos un servicio con precio y duración para poder agendar.',
+      actionUrl: '/services',
+      actionLabel: 'Crear servicio',
+    })
+  }
 
-  const availableMap = new Map<string, AvailableSlot>()
+  // 3. Profesionales registrados y activos en la sede
+  const allBarbers = business.barbers
+  const activeBarbers = allBarbers.filter((b) => b.status === 'ACTIVE')
+  const pendingBarbers = allBarbers.filter((b) => b.status === 'PENDING')
+  const inactiveBarbers = allBarbers.filter((b) => b.status === 'INACTIVE')
 
-  for (const barber of barbers) {
-    const effectiveShift = resolveEffectiveShiftForBarber(
-      barber.schedules,
-      dayOfWeek,
-      businessDaySchedule
-    )
-    if (!effectiveShift.isWorking) continue
+  let barberCheckDetail = `${activeBarbers.length} profesional${activeBarbers.length > 1 ? 'es' : ''} activo${activeBarbers.length > 1 ? 's' : ''}`
+  let barberReasonCode: AvailabilityReasonCode | null = null
 
-    const [startH, startM] = effectiveShift.startTime.split(':').map(Number)
-    const [endH, endM] = effectiveShift.endTime.split(':').map(Number)
-    const shiftStart = new Date(year, month - 1, day, startH, startM, 0)
-    const shiftEnd = new Date(year, month - 1, day, endH, endM, 0)
-    let cursor = new Date(shiftStart)
-
-    while (cursor.getTime() + serviceDurationMs <= shiftEnd.getTime()) {
-      const slotEnd = new Date(cursor.getTime() + serviceDurationMs)
-      const timeStr = `${pad(cursor.getHours())}:${pad(cursor.getMinutes())}`
-      let ok = cursor >= now
-
-      if (ok) {
-        for (const block of barber.blocks) {
-          const [bH, bM] = block.startTime.split(':').map(Number)
-          const [eH, eM] = block.endTime.split(':').map(Number)
-          const blockStart = new Date(year, month - 1, day, bH, bM)
-          const blockEnd = new Date(year, month - 1, day, eH, eM)
-          if (cursor < blockEnd && slotEnd > blockStart) {
-            ok = false
-            break
-          }
-        }
-      }
-
-      if (ok) {
-        for (const appt of barber.appointments) {
-          const apptStart = new Date(appt.date)
-          const apptDuration = getEffectiveAppointmentDuration(appt)
-          const apptEnd = new Date(apptStart.getTime() + apptDuration * 60 * 1000)
-          if (cursor < apptEnd && slotEnd > apptStart) {
-            ok = false
-            break
-          }
-        }
-      }
-
-      if (ok && !availableMap.has(timeStr)) {
-        availableMap.set(timeStr, {
-          timeStr,
-          displayTime: format12Hour(timeStr),
-          barberId: barber.id,
-          barberName: barber.name,
-          dateObj: new Date(cursor),
+  if (allBarbers.length === 0) {
+    const otherBranchActive = business.companyId
+      ? await prisma.barber.count({
+          where: {
+            business: { companyId: business.companyId, id: { not: businessId } },
+            status: 'ACTIVE',
+          },
         })
-      }
+      : 0
 
-      cursor = new Date(cursor.getTime() + slotIntervalMs)
+    if (otherBranchActive > 0) {
+      barberReasonCode = 'BARBERS_UNASSIGNED_TO_BRANCH'
+      barberCheckDetail = `Sin profesionales asignados a esta sede (${otherBranchActive} en otras sedes)`
+      issues.push({
+        code: 'BARBERS_UNASSIGNED_TO_BRANCH',
+        severity: 'critical',
+        title: 'No hay barberos asignados a esta sede',
+        description: `Tienes profesionales en otras sucursales, pero ninguno asignado a ${business.name}.`,
+        actionUrl: '/barbers',
+        actionLabel: 'Gestionar barberos',
+      })
+    } else {
+      barberReasonCode = 'NO_BARBERS_REGISTERED'
+      barberCheckDetail = '0 profesionales registrados'
+      issues.push({
+        code: 'NO_BARBERS_REGISTERED',
+        severity: 'critical',
+        title: 'No has registrado ningún barbero',
+        description:
+          'Registra y activa al menos un profesional en tu equipo para habilitar turnos en la web y WhatsApp.',
+        actionUrl: '/barbers',
+        actionLabel: 'Agregar barbero',
+      })
+    }
+  } else if (activeBarbers.length === 0) {
+    barberReasonCode = 'BARBERS_INACTIVE'
+    if (pendingBarbers.length > 0) {
+      const names = pendingBarbers.map((b) => b.name.trim()).join(', ')
+      barberCheckDetail = `${pendingBarbers.length} pendiente(s) de activación (${names})`
+      issues.push({
+        code: 'BARBERS_INACTIVE',
+        severity: 'critical',
+        title: `Barbero pendiente de activación: ${names}`,
+        description: `Registraste a ${names}, pero aún figura en estado PENDIENTE. Pulsa "Activar" en Equipo de Barberos (o completa su enlace de invitación) para que el sistema habilite sus horarios.`,
+        actionUrl: '/barbers',
+        actionLabel: 'Activar barbero ahora',
+      })
+    } else {
+      const names = inactiveBarbers.map((b) => b.name.trim()).join(', ')
+      barberCheckDetail = `Todos los barberos están inactivos (${names})`
+      issues.push({
+        code: 'BARBERS_INACTIVE',
+        severity: 'critical',
+        title: 'Todos tus barberos están desactivados',
+        description: `Reactiva al menos un profesional en Equipo de Barberos para permitir nuevas citas.`,
+        actionUrl: '/barbers',
+        actionLabel: 'Reactivar barbero',
+      })
     }
   }
 
-  return Array.from(availableMap.values()).sort((a, b) => a.timeStr.localeCompare(b.timeStr))
+  checks.push({
+    key: 'barbers',
+    label: 'Profesionales activos',
+    ok: activeBarbers.length > 0,
+    detail: barberCheckDetail,
+    actionUrl: '/barbers',
+    actionLabel: 'Equipo de barberos',
+  })
+
+  // 4. Horarios de apertura del local y turnos de los barberos
+  const parsedBusinessHours = business.page?.businessHours
+    ? parseSchedule(business.page.businessHours)
+    : null
+  const openBusinessDays = parsedBusinessHours
+    ? parsedBusinessHours.filter((d) => d.isOpen && d.openTime < d.closeTime)
+    : null
+  const hasOpenBusinessDays = !openBusinessDays || openBusinessDays.length > 0
+
+  const activeBarbersWithWorkingDays = activeBarbers.filter((b) => {
+    if (b.schedules.length === 0) return true
+    return b.schedules.some((s) => s.isWorking && s.startTime < s.endTime)
+  })
+
+  const schedulesOk =
+    hasOpenBusinessDays && (activeBarbers.length === 0 || activeBarbersWithWorkingDays.length > 0)
+
+  let scheduleDetail = 'Horarios de sede y profesionales configurados'
+  if (!hasOpenBusinessDays) {
+    scheduleDetail = 'Todos los días de la barbería están marcados como Cerrado'
+    issues.push({
+      code: 'BUSINESS_CLOSED',
+      severity: 'critical',
+      title: 'La barbería tiene todos los días configurados como cerrados',
+      description: 'Habilita al menos un día de apertura en la configuración de tu página.',
+      actionUrl: '/webpage',
+      actionLabel: 'Configurar horario del local',
+    })
+  } else if (activeBarbers.length > 0 && activeBarbersWithWorkingDays.length === 0) {
+    scheduleDetail = 'Los barberos activos no tienen días laborales habilitados'
+    issues.push({
+      code: 'BARBERS_WITHOUT_SCHEDULE',
+      severity: 'critical',
+      title: 'Tus barberos activos no tienen horarios laborales asignados',
+      description: 'Activa al menos un día de trabajo con hora de inicio y salida para tu equipo.',
+      actionUrl: '/barbers',
+      actionLabel: 'Configurar turnos',
+    })
+  }
+
+  checks.push({
+    key: 'schedules',
+    label: 'Horarios de atención',
+    ok: schedulesOk,
+    detail: scheduleDetail,
+    actionUrl: !hasOpenBusinessDays ? '/webpage' : '/barbers',
+    actionLabel: 'Revisar horarios',
+  })
+
+  // 5. Verificación real de disponibilidad en próximos 14 días (solo si los 4 pilares previos están listos)
+  let nextAvailableDate: NextAvailableDateSuggestion | null = null
+  const coreReady =
+    isBranchActive &&
+    hasActiveServices &&
+    activeBarbers.length > 0 &&
+    schedulesOk
+
+  if (coreReady) {
+    const shortestService = [...activeServices].sort((a, b) => a.duration - b.duration)[0]
+    const search = await findNextAvailableDates({
+      businessId,
+      serviceId: shortestService.id,
+      maxResults: 1,
+      maxLookaheadDays: 14,
+    })
+    nextAvailableDate = search.dates[0] || null
+
+    checks.push({
+      key: 'availability',
+      label: 'Disponibilidad próxima',
+      ok: Boolean(nextAvailableDate),
+      detail: nextAvailableDate
+        ? `Próximo turno libre: ${nextAvailableDate.shortTitle} (${nextAvailableDate.firstSlotTime})`
+        : 'Sin turnos libres en los próximos 14 días (agenda llena o bloqueada)',
+      actionUrl: '/calendar',
+      actionLabel: 'Ver agenda',
+    })
+
+    if (!nextAvailableDate) {
+      issues.push({
+        code: 'SLOTS_FULLY_BOOKED',
+        severity: 'warning',
+        title: 'No se detectan turnos libres en los próximos 14 días',
+        description:
+          'Revisa si existen bloqueos extensos, cierres de sede o si los horarios de tus barberos no coinciden con el horario de apertura del local.',
+        actionUrl: '/calendar',
+        actionLabel: 'Revisar calendario',
+      })
+    }
+  } else {
+    checks.push({
+      key: 'availability',
+      label: 'Disponibilidad próxima',
+      ok: false,
+      detail: 'Pendiente de completar la configuración previa',
+      actionUrl: issues[0]?.actionUrl || '/barbers',
+      actionLabel: issues[0]?.actionLabel || 'Completar configuración',
+    })
+  }
+
+  if (!isBranchActive) {
+    return {
+      ready: false,
+      primaryReasonCode: 'SUBSCRIPTION_INACTIVE',
+      clientMessage:
+        'En este momento las reservas en línea no se encuentran habilitadas para este establecimiento.',
+      ownerSummary: issues[0]?.title || 'Cuenta no habilitada para reservas públicas.',
+      checks,
+      issues,
+      nextAvailableDate: null,
+    }
+  }
+
+  if (!hasActiveServices) {
+    return {
+      ready: false,
+      primaryReasonCode: 'NO_SERVICES',
+      clientMessage:
+        'Estamos actualizando nuestro catálogo de servicios. Si deseas atención directa, comunícate con nosotros.',
+      ownerSummary: 'Debes activar al menos un servicio para recibir reservas.',
+      checks,
+      issues,
+      nextAvailableDate: null,
+    }
+  }
+
+  if (barberReasonCode) {
+    return {
+      ready: false,
+      primaryReasonCode: barberReasonCode,
+      clientMessage:
+        'En este momento nuestra agenda en línea está terminando de habilitarse. Si deseas agendar o consultar atención, un asesor de la barbería puede ayudarte.',
+      ownerSummary: issues[0]?.title || 'No hay barberos activos en la sede.',
+      checks,
+      issues,
+      nextAvailableDate: null,
+    }
+  }
+
+  if (!schedulesOk) {
+    return {
+      ready: false,
+      primaryReasonCode: !hasOpenBusinessDays ? 'BUSINESS_CLOSED' : 'BARBERS_WITHOUT_SCHEDULE',
+      clientMessage:
+        'Estamos actualizando nuestros horarios de atención en línea. Un asesor puede ayudarte directamente.',
+      ownerSummary: issues[0]?.title || 'Falta configurar horarios laborales.',
+      checks,
+      issues,
+      nextAvailableDate: null,
+    }
+  }
+
+  return {
+    ready: true,
+    primaryReasonCode: 'READY',
+    clientMessage: 'Negocio operativo y listo para recibir reservas.',
+    ownerSummary: nextAvailableDate
+      ? `Operativo · Próximo turno: ${nextAvailableDate.shortTitle} (${nextAvailableDate.firstSlotTime})`
+      : 'Configuración completa · Agenda próxima ocupada',
+    checks,
+    issues,
+    nextAvailableDate,
+  }
 }
 
-// Variante para la web: retorna todos los barberos disponibles por franja
+// Wrappers compatibles con firmas existentes
+export async function getAvailableSlots(params: GetSlotsParams): Promise<AvailableSlot[]> {
+  const result = await diagnoseSlotAvailability(params)
+  return result.slots
+}
+
 export async function getAvailableSlotsForWeb(params: GetSlotsParams): Promise<SlotForWeb[]> {
-  const {
-    businessId,
-    serviceId,
-    dateStr,
-    barberId,
-    slotIntervalMinutes = 30,
-    customDurationMinutes,
-    excludeAppointmentId,
-  } = params
-
-  await expireStaleHoldsForBusiness(businessId)
-
-  const [service, businessPage] = await Promise.all([
-    prisma.service.findUnique({ where: { id: serviceId } }),
-    prisma.businessPage.findUnique({
-      where: { businessId },
-      select: { businessHours: true },
-    }),
-  ])
-
-  if (!service || service.businessId !== businessId || !service.isActive) return []
-
-  const durationToUse =
-    customDurationMinutes && customDurationMinutes > 0 ? customDurationMinutes : service.duration
-  const serviceDurationMs = durationToUse * 60 * 1000
-  const slotIntervalMs = slotIntervalMinutes * 60 * 1000
-  const [year, month, day] = dateStr.split('-').map(Number)
-  if (!year || !month || !day) return []
-
-  const dayOfWeek = new Date(year, month - 1, day).getDay()
-  const startOfDay = new Date(year, month - 1, day, 0, 0, 0)
-  const endOfDay = new Date(year, month - 1, day, 23, 59, 59)
-  const now = new Date()
-
-  const parsedBusinessSchedule = businessPage?.businessHours
-    ? parseSchedule(businessPage.businessHours)
-    : null
-  const businessDaySchedule = parsedBusinessSchedule
-    ? parsedBusinessSchedule.find((d) => d.dayIndex === dayOfWeek) || null
-    : null
-
-  if (businessDaySchedule && !businessDaySchedule.isOpen) {
-    return []
-  }
-
-  // Si la sede tiene un cierre programado para este día/rango, retornar 0 slots
-  const branchClosure = await prisma.branchClosure.findFirst({
-    where: {
-      businessId,
-      startDate: { lte: endOfDay },
-      endDate: { gte: startOfDay },
-    },
-  })
-  if (branchClosure) {
-    return []
-  }
-
-  const barbers = await prisma.barber.findMany({
-    where: {
-      businessId,
-      status: 'ACTIVE',
-      ...(barberId ? { id: barberId } : {}),
-    },
-    include: {
-      schedules: { where: { dayOfWeek } },
-      blocks: { where: { date: { gte: startOfDay, lte: endOfDay } } },
-      appointments: {
-        where: {
-          status: { in: ['PENDING', 'CONFIRMED', 'IN_PROGRESS'] },
-          date: { gte: startOfDay, lte: endOfDay },
-          ...(excludeAppointmentId ? { id: { not: excludeAppointmentId } } : {}),
-        },
-        include: { service: true },
-      },
-    },
-  })
-
-  if (barbers.length === 0) return []
-
-  const slotMap = new Map<string, string[]>()
-
-  for (const barber of barbers) {
-    const effectiveShift = resolveEffectiveShiftForBarber(
-      barber.schedules,
-      dayOfWeek,
-      businessDaySchedule
-    )
-    if (!effectiveShift.isWorking) continue
-
-    const [startH, startM] = effectiveShift.startTime.split(':').map(Number)
-    const [endH, endM] = effectiveShift.endTime.split(':').map(Number)
-    const shiftStart = new Date(year, month - 1, day, startH, startM, 0)
-    const shiftEnd = new Date(year, month - 1, day, endH, endM, 0)
-    let cursor = new Date(shiftStart)
-
-    while (cursor.getTime() + serviceDurationMs <= shiftEnd.getTime()) {
-      const slotEnd = new Date(cursor.getTime() + serviceDurationMs)
-      const timeStr = `${pad(cursor.getHours())}:${pad(cursor.getMinutes())}`
-      let ok = cursor >= now
-
-      if (ok) {
-        for (const block of barber.blocks) {
-          const [bH, bM] = block.startTime.split(':').map(Number)
-          const [eH, eM] = block.endTime.split(':').map(Number)
-          const blockStart = new Date(year, month - 1, day, bH, bM)
-          const blockEnd = new Date(year, month - 1, day, eH, eM)
-          if (cursor < blockEnd && slotEnd > blockStart) {
-            ok = false
-            break
-          }
-        }
-      }
-
-      if (ok) {
-        for (const appt of barber.appointments) {
-          const apptStart = new Date(appt.date)
-          const apptDuration = getEffectiveAppointmentDuration(appt)
-          const apptEnd = new Date(apptStart.getTime() + apptDuration * 60 * 1000)
-          if (cursor < apptEnd && slotEnd > apptStart) {
-            ok = false
-            break
-          }
-        }
-      }
-
-      if (ok) {
-        const existing = slotMap.get(timeStr) || []
-        slotMap.set(timeStr, [...existing, barber.id])
-      }
-
-      cursor = new Date(cursor.getTime() + slotIntervalMs)
-    }
-  }
-
-  return Array.from(slotMap.entries())
-    .map(([time, barberIds]) => ({ time, barberIds }))
-    .sort((a, b) => a.time.localeCompare(b.time))
+  const result = await diagnoseSlotAvailability(params)
+  return result.webSlots
 }
 
-// Datos vivos: servicios + barberos activos del negocio
 export async function getLiveBusinessData(businessId: string): Promise<LiveBusinessData | null> {
   const business = await prisma.business.findUnique({
     where: { id: businessId },
@@ -540,7 +1205,6 @@ export async function getLiveBusinessData(businessId: string): Promise<LiveBusin
   }
 }
 
-// Datos vivos por slug
 export async function getLiveBusinessBySlug(slug: string): Promise<LiveBusinessData | null> {
   const business = await prisma.business.findUnique({
     where: { slug },
