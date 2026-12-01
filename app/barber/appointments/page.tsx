@@ -8,6 +8,7 @@ interface BarberAppointment {
   id: string
   date: string
   status: string
+  clientConfirmedAttendance?: boolean
   client?: { name: string; phone: string }
   service?: { name: string; duration: number }
 }
@@ -149,6 +150,13 @@ export default function MisCitasPage() {
                         <option value="CANCELLED" className="bg-white text-zinc-950 dark:bg-zinc-900 dark:text-zinc-50 font-bold py-1">CANCELADA</option>
                         <option value="NO_SHOW" className="bg-white text-zinc-950 dark:bg-zinc-900 dark:text-zinc-50 font-bold py-1">NO ASISTIÓ</option>
                       </select>
+                      {appt.clientConfirmedAttendance && appt.status !== 'CANCELLED' && appt.status !== 'COMPLETED' && (
+                        <div className="mt-1.5">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-700/60 text-[9px] font-black uppercase tracking-wider">
+                            ✓ Asistencia confirmada
+                          </span>
+                        </div>
+                      )}
                     </td>
                     <td className="px-8 py-6 text-right">
                       <div className="flex justify-end gap-2">

@@ -88,7 +88,7 @@ export async function GET(request: Request) {
         windowEnd = new Date(targetMs + marginMs)
       }
 
-      // Regla estricta: NO enviar recordatorios a citas cuyo horario ya pasó (date > now)
+      // Regla estricta: NO enviar recordatorios a citas vencidas, canceladas, completadas ni holds de anticipo sin aprobar
       const upcomingAppointments = await prisma.appointment.findMany({
         where: {
           businessId: integration.businessId,
@@ -98,6 +98,10 @@ export async function GET(request: Request) {
             lte: windowEnd,
           },
           status: { in: ['PENDING', 'CONFIRMED'] },
+          OR: [
+            { depositRequired: { lte: 0 } },
+            { depositPaid: true },
+          ],
           client: {
             whatsappConsent: true,
           },

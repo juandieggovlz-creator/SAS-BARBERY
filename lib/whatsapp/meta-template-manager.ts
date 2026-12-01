@@ -46,7 +46,7 @@ export const STANDARD_TEMPLATES_V2: Record<string, StandardTemplateDefinition> =
       {
         type: 'HEADER',
         format: 'TEXT',
-        text: '✅ Reserva confirmada',
+        text: 'Reserva confirmada',
       },
       {
         type: 'BODY',
@@ -94,7 +94,7 @@ export const STANDARD_TEMPLATES_V2: Record<string, StandardTemplateDefinition> =
       {
         type: 'HEADER',
         format: 'TEXT',
-        text: '🔔 Recordatorio de tu cita',
+        text: 'Recordatorio de tu cita',
       },
       {
         type: 'BODY',
@@ -153,7 +153,7 @@ export const STANDARD_TEMPLATES_V2: Record<string, StandardTemplateDefinition> =
       {
         type: 'HEADER',
         format: 'TEXT',
-        text: '🔄 Cita reprogramada',
+        text: 'Cita reprogramada',
       },
       {
         type: 'BODY',
@@ -200,7 +200,7 @@ export const STANDARD_TEMPLATES_V2: Record<string, StandardTemplateDefinition> =
       {
         type: 'HEADER',
         format: 'TEXT',
-        text: '❌ Cita cancelada',
+        text: 'Cita cancelada',
       },
       {
         type: 'BODY',
@@ -500,9 +500,13 @@ export class MetaTemplateManager {
 
       const data = await res.json()
       if (!res.ok || data.error) {
+        const detailedError =
+          data?.error?.error_user_msg ||
+          data?.error?.message ||
+          `Error al crear plantilla ${template.name}`
         return {
           success: false,
-          error: data?.error?.message || `Error al crear plantilla ${template.name}`
+          error: detailedError
         }
       }
 

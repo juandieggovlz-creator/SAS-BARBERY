@@ -22,10 +22,14 @@ import {
 } from '../../lib/timezone'
 import {
   BookingEngineError,
+  confirmAppointmentAttendance,
   createCentralizedBooking,
   registerBalancePayment,
+  rescheduleCentralizedBooking,
   resolveAppointmentCancellation,
 } from '../../lib/booking/booking-engine'
+import { sanitizeAndValidateClientName } from '../../lib/whatsapp/conversation-engine'
+import { STANDARD_TEMPLATES_V2 } from '../../lib/whatsapp/meta-template-manager'
 
 interface SuiteResult {
   name: string
@@ -278,6 +282,88 @@ async function testBookingConcurrencyAndMultiTenantIsolation() {
     })
     assert.strictEqual(paymentsForRebooked.length, 1, 'Debe existir exactamente 1 registro Payment por cita')
     assert.strictEqual(Number(paymentsForRebooked[0].amount), 30000, 'Monto liquidado debe ser exacto ($30.000)')
+
+    // 5. Diferenciar reserva confirmada vs asistencia opcional + reset al reprogramar + bloqueo por anticipo pendiente
+    assert.strictEqual(rebooked.appointment.status, 'CONFIRMED', 'Reserva sin anticipo debe confirmarse automáticamente')
+    assert.strictEqual(rebooked.appointment.clientConfirmedAttendance, false, 'Asistencia opcional inicia en false')
+
+    const att1 = await confirmAppointmentAttendance({
+      appointmentId: rebooked.appointment.id,
+      businessId: bizA.id,
+      source: 'WHATSAPP',
+    })
+    assert.strictEqual(att1.alreadyConfirmed, false)
+    assert.strictEqual(att1.appointment.clientConfirmedAttendance, true)
+
+    // Segunda confirmación debe ser idempotente
+    const att2 = await confirmAppointmentAttendance({
+      appointmentId: rebooked.appointment.id,
+      businessId: bizA.id,
+      source: 'PUBLIC_WEB',
+    })
+    assert.strictEqual(att2.alreadyConfirmed, true)
+
+    // Al reprogramar a otro horario, clientConfirmedAttendance debe reiniciarse a false
+    const newSlotDate = createZonedDate(parts.year, parts.month, parts.day, 14, 0, 0, 0, 'America/Bogota')
+    const rescheduledAppt = await rescheduleCentralizedBooking({
+      appointmentId: rebooked.appointment.id,
+      businessId: bizA.id,
+      newDate: newSlotDate,
+      newBarberId: barberA.id,
+    })
+    assert.strictEqual(
+      rescheduledAppt.clientConfirmedAttendance,
+      false,
+      'Reprogramar a nueva fecha/hora debe reiniciar clientConfirmedAttendance a false'
+    )
+
+    // Verificar que una cita con anticipo obligatorio pendiente NO se puede marcar como confirmada vía asistencia
+    await prisma.business.update({
+      where: { id: bizA.id },
+      data: { depositEnabled: true, depositType: 'FIXED', depositFixedAmount: 10000 },
+    })
+    const holdBooking = await createCentralizedBooking({
+      businessId: bizA.id,
+      serviceId: serviceA.id,
+      barberId: barberA.id,
+      date: createZonedDate(parts.year, parts.month, parts.day, 16, 0, 0, 0, 'America/Bogota'),
+      clientName: 'Cliente Anticipo',
+      clientPhone: '3008889900',
+      source: 'WHATSAPP',
+    })
+    assert.strictEqual(holdBooking.appointment.status, 'PENDING')
+    let depositBlocked = false
+    try {
+      await confirmAppointmentAttendance({
+        appointmentId: holdBooking.appointment.id,
+        businessId: bizA.id,
+        source: 'WHATSAPP',
+      })
+    } catch (err) {
+      if (err instanceof BookingEngineError && err.code === 'DEPOSIT_PENDING') {
+        depositBlocked = true
+      }
+    }
+    assert.strictEqual(depositBlocked, true, 'Confirmar asistencia NO debe aprobar una reserva con anticipo pendiente')
+
+    // Verificar que actualizar nombre de cliente existente NO crea duplicados
+    const clientsBefore = await prisma.client.count({ where: { businessId: bizA.id } })
+    await createCentralizedBooking({
+      businessId: bizA.id,
+      serviceId: serviceA.id,
+      barberId: barberA.id,
+      date: createZonedDate(parts.year, parts.month, parts.day, 17, 0, 0, 0, 'America/Bogota'),
+      clientName: 'Cliente Anticipo Corregido',
+      updateClientName: true,
+      clientPhone: '3008889900',
+      source: 'WHATSAPP',
+    })
+    const clientsAfter = await prisma.client.count({ where: { businessId: bizA.id } })
+    assert.strictEqual(clientsAfter, clientsBefore, 'Actualizar nombre por mismo teléfono no debe crear cliente duplicado')
+    const updatedClient = await prisma.client.findFirst({
+      where: { businessId: bizA.id, phone: { endsWith: '3008889900' } },
+    })
+    assert.strictEqual(updatedClient?.name, 'Cliente Anticipo Corregido')
   } finally {
     if (createdIds.length > 0) {
       await prisma.business.deleteMany({
@@ -317,8 +403,28 @@ async function main() {
     runSubScript('scripts/verify-audit-all-7-points.ts')
   })
 
-  await runSuite('5. Payloads nativos interactivos de WhatsApp Cloud API (31 aserciones)', () => {
+  await runSuite('5. Payloads nativos interactivos de WhatsApp Cloud API (identificación + unificación)', () => {
     runSubScript('scripts/verify-whatsapp-interactive-flow.ts')
+  })
+
+  await runSuite('6. Validación de nombres de cliente y cumplimiento de headers Meta v2 (sin emojis)', () => {
+    assert.strictEqual(sanitizeAndValidateClientName('🔥💈 123').valid, false)
+    assert.strictEqual(sanitizeAndValidateClientName('menu').valid, false)
+    assert.strictEqual(sanitizeAndValidateClientName('a').valid, false)
+    const ok = sanitizeAndValidateClientName('  🔥 juan   pérez 💈 ')
+    assert.strictEqual(ok.valid, true)
+    assert.strictEqual(ok.name, 'Juan Pérez')
+
+    const emojiRegex = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u
+    for (const [name, tpl] of Object.entries(STANDARD_TEMPLATES_V2)) {
+      const header = tpl.components.find((c) => c.type === 'HEADER')
+      assert.ok(header && header.text, `Plantilla ${name} debe tener HEADER`)
+      assert.strictEqual(
+        emojiRegex.test(header.text),
+        false,
+        `HEADER de plantilla Meta ${name} no debe contener emojis ("${header.text}")`
+      )
+    }
   })
 
   console.log('\n==================================================================')

@@ -89,6 +89,7 @@ export interface CreateBookingInput {
   clientName?: string | null
   clientPhone?: string | null
   clientEmail?: string | null
+  updateClientName?: boolean
   whatsappConsent?: boolean | null
   notes?: string | null
   source?: 'PUBLIC_WEB' | 'OWNER_DASHBOARD' | 'BARBER_DASHBOARD' | 'WHATSAPP'
@@ -109,6 +110,7 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
     clientName,
     clientPhone,
     clientEmail,
+    updateClientName = false,
     whatsappConsent,
     notes,
     source = 'PUBLIC_WEB',
@@ -394,12 +396,27 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
         })
       } else {
         const updateData: {
+          name?: string
           email?: string
           whatsappConsent?: boolean
           whatsappConsentAt?: Date | null
           whatsappConsentSource?: string
           whatsappConsentVersion?: string
         } = {}
+        const existingLower = (resolvedClient.name || '').trim().toLowerCase()
+        const isGenericExistingName =
+          !existingLower ||
+          existingLower === 'cliente' ||
+          existingLower === 'cliente whatsapp'
+        if (
+          cleanName &&
+          cleanName !== 'Cliente' &&
+          cleanName !== 'Cliente WhatsApp' &&
+          (updateClientName || isGenericExistingName) &&
+          cleanName !== resolvedClient.name
+        ) {
+          updateData.name = cleanName
+        }
         if (clientEmail && !resolvedClient.email) {
           updateData.email = String(clientEmail).trim()
         }
@@ -1199,6 +1216,8 @@ export async function rescheduleCentralizedBooking(params: {
       )
     }
 
+    const dateChanged = new Date(currentAppt.date).getTime() !== targetDate.getTime()
+
     return tx.appointment.update({
       where: { id: appointmentId },
       data: {
@@ -1206,6 +1225,9 @@ export async function rescheduleCentralizedBooking(params: {
         barberId: targetBarberId,
         serviceId: targetServiceId,
         ...(updatedNotesWithMeta !== undefined ? { notes: updatedNotesWithMeta } : {}),
+        ...(dateChanged
+          ? { clientConfirmedAttendance: false, confirmedViaWhatsAppAt: null }
+          : {}),
         status: currentAppt.depositPaid ? 'CONFIRMED' : currentAppt.status === 'CANCELLED' ? 'PENDING' : currentAppt.status,
       },
       include: {
@@ -1236,6 +1258,110 @@ export async function rescheduleCentralizedBooking(params: {
     .catch(() => { })
 
   return updated
+}
+
+/**
+ * Confirmación centralizada e idempotente de asistencia opcional del cliente.
+ * - Diferencia estrictamente entre reserva confirmada (`status = CONFIRMED`) y
+ *   asistencia confirmada (`clientConfirmedAttendance = true`).
+ * - Respeta anticipos obligatorios pendientes: jamás marca CONFIRMED una cita con
+ *   anticipo obligatorio sin aprobar.
+ * - Bloquea citas canceladas, completadas, no-show o cuyo horario ya pasó.
+ */
+export async function confirmAppointmentAttendance(params: {
+  appointmentId: string
+  businessId: string
+  source: 'WHATSAPP' | 'PUBLIC_WEB'
+}) {
+  const { appointmentId, businessId } = params
+
+  const appointment = await prisma.appointment.findUnique({
+    where: { id: appointmentId },
+    include: {
+      client: true,
+      barber: true,
+      service: true,
+      payment: true,
+      business: { select: { id: true, name: true, slug: true, timezone: true } },
+    },
+  })
+
+  if (!appointment || appointment.businessId !== businessId) {
+    throw new BookingEngineError(
+      'Cita no encontrada o no pertenece a este negocio.',
+      404,
+      'APPOINTMENT_NOT_FOUND'
+    )
+  }
+
+  if (appointment.status === 'COMPLETED') {
+    throw new BookingEngineError(
+      'Esta cita ya figura como completada y finalizada.',
+      409,
+      'APPOINTMENT_COMPLETED'
+    )
+  }
+
+  if (appointment.status === 'CANCELLED') {
+    throw new BookingEngineError(
+      'Esta cita fue cancelada previamente y no puede ser confirmada.',
+      409,
+      'APPOINTMENT_CANCELLED'
+    )
+  }
+
+  if (appointment.status === 'NO_SHOW' || appointment.status === 'IN_PROGRESS') {
+    throw new BookingEngineError(
+      'Esta cita ya no admite confirmación de asistencia en su estado actual.',
+      409,
+      'APPOINTMENT_INVALID_STATUS'
+    )
+  }
+
+  if (new Date(appointment.date).getTime() <= Date.now()) {
+    throw new BookingEngineError(
+      'El horario programado para esta cita ya pasó.',
+      409,
+      'APPOINTMENT_PAST'
+    )
+  }
+
+  const financials = resolveAppointmentFinancials(appointment)
+  if (financials.depositRequired > 0 && !financials.isDepositApproved) {
+    throw new BookingEngineError(
+      'Esta reserva tiene un anticipo obligatorio pendiente de verificación. Envía o sube tu comprobante para confirmarla definitivamente.',
+      409,
+      'DEPOSIT_PENDING'
+    )
+  }
+
+  if (appointment.clientConfirmedAttendance) {
+    return {
+      alreadyConfirmed: true,
+      appointment,
+    }
+  }
+
+  const updated = await prisma.appointment.update({
+    where: { id: appointment.id },
+    data: {
+      status: 'CONFIRMED',
+      clientConfirmedAttendance: true,
+      confirmedViaWhatsAppAt: new Date(),
+    },
+    include: {
+      client: true,
+      barber: true,
+      service: true,
+      payment: true,
+      business: { select: { id: true, name: true, slug: true, timezone: true } },
+    },
+  })
+
+  return {
+    alreadyConfirmed: false,
+    appointment: updated,
+  }
 }
 
 /**

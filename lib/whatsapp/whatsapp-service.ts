@@ -213,6 +213,7 @@ export class WhatsAppService {
     tag,
     idempotencyKey,
     skipTemplate,
+    interactiveInside24h,
   }: {
     businessId: string
     to: string
@@ -232,6 +233,7 @@ export class WhatsAppService {
     tag: string
     idempotencyKey?: string
     skipTemplate?: boolean
+    interactiveInside24h?: WhatsAppInteractiveMessageSpec
   }): Promise<WhatsAppSendResult> {
     let lockedLogId: string | null = null
     try {
@@ -291,7 +293,7 @@ export class WhatsAppService {
       const isInside24h = await this.isWithin24HourWindow(businessId, normalizedTo)
 
       let result: WhatsAppSendResult
-      let sentMode: 'TEMPLATE' | 'TEXT'
+      let sentMode: 'TEMPLATE' | 'TEXT' | 'INTERACTIVE'
       let isNetworkException = false
 
       if (isTemplateApproved) {
@@ -307,6 +309,25 @@ export class WhatsAppService {
             templateName,
             languageCode: 'es',
             components: templateComponents
+          })
+        } catch (netErr: unknown) {
+          isNetworkException = true
+          result = {
+            success: false,
+            error: netErr instanceof Error ? netErr.message : 'Network error calling Meta API',
+          }
+        }
+      } else if (isInside24h && interactiveInside24h) {
+        sentMode = 'INTERACTIVE'
+        if (lockedLogId) {
+          await markWhatsAppMetaCallStarted(lockedLogId, { mode: 'INTERACTIVE', templateName, isInside24h })
+        }
+        try {
+          result = await MetaCloudProvider.sendInteractiveMessage({
+            phoneNumberId: integration.metaPhoneNumberId,
+            accessToken: decryptedAccessToken,
+            to: normalizedTo,
+            interactive: interactiveInside24h,
           })
         } catch (netErr: unknown) {
           isNetworkException = true
@@ -695,11 +716,11 @@ export class WhatsAppService {
 
       const isHold = requiresDeposit && !isDepositApproved
       const confirmationTag = isHold ? 'CONFIRMATION_HOLD' : 'CONFIRMATION_APPROVED'
-      const idempotencyKey = buildWhatsAppIdempotencyKey(confirmationTag, appt.id)
 
       const businessTz = resolveBusinessTimeZone(appt.business.timezone)
       const { formattedDate, formattedTime } = this.formatDateTime(new Date(appt.date), businessTz)
       const tokenVersion = Number(financials.meta.managementTokenVersion || 1)
+      const idempotencyKey = buildWhatsAppIdempotencyKey(confirmationTag, appt.id, `v${tokenVersion}`)
 
       const securePathSuffix = buildSecureBookingManagementPathSuffix({
         slug: appt.business.slug,
@@ -718,8 +739,13 @@ export class WhatsAppService {
         tokenVersion,
       })
 
-      const serviceDisplay = financials.serviceNamesJoined || appt.service?.name || 'Servicio Barbería'
-      const totalPriceDisplay = `$${Number(financials.totalPrice).toLocaleString('es-CO')} COP`
+      const rawServiceNames = financials.serviceNamesJoined || appt.service?.name || 'Servicio Barbería'
+      const totalDurationMin = Number(financials.totalDuration || appt.service?.duration || 30)
+      const serviceDisplay = `${rawServiceNames} (${totalDurationMin} min)`
+      const totalPriceDisplay =
+        requiresDeposit && isDepositApproved
+          ? `$${Number(financials.totalPrice).toLocaleString('es-CO')} COP (Anticipo: $${Number(financials.depositPaidAmount).toLocaleString('es-CO')} · Saldo: $${Number(financials.remainingBalance).toLocaleString('es-CO')})`
+          : `$${Number(financials.totalPrice).toLocaleString('es-CO')} COP`
       const barberName = (appt.barber?.name || 'Profesional asignado').trim()
       const clientName = (appt.client?.name || 'Cliente').trim()
       const locationLabel = formatBusinessLocationLabel(appt.business.name, appt.business.company?.name)
@@ -910,6 +936,10 @@ _Tu cita quedará confirmada definitivamente una vez la barbería verifique el c
         return { success: false, error: `No se envía recordatorio para citas con estado ${appt.status}` }
       }
 
+      if (new Date(appt.date).getTime() <= Date.now()) {
+        return { success: false, error: 'No se envía recordatorio para citas cuyo horario ya pasó' }
+      }
+
       const integration = appt.business.whatsAppIntegration
       if (!integration || !integration.isEnabled || integration.provider !== 'META' || (integration.reminderHoursBefore || 0) <= 0) {
         return { success: false, error: 'Flujo de recordatorios desactivado o no configurado' }
@@ -929,6 +959,9 @@ _Tu cita quedará confirmada definitivamente una vez la barbería verifique el c
       }
 
       const financials = resolveAppointmentFinancials(appt)
+      if (financials.depositRequired > 0 && !financials.isDepositApproved) {
+        return { success: false, error: 'La reserva tiene anticipo obligatorio pendiente; no se envía recordatorio regular' }
+      }
       const businessTz = resolveBusinessTimeZone(appt.business.timezone)
       const { formattedDate, formattedTime } = this.formatDateTime(new Date(appt.date), businessTz)
       const tokenVersion = Number(financials.meta.managementTokenVersion || 1)
@@ -950,7 +983,9 @@ _Tu cita quedará confirmada definitivamente una vez la barbería verifique el c
         tokenVersion,
       })
 
-      const serviceDisplay = financials.serviceNamesJoined || appt.service?.name || 'Servicio Barbería'
+      const rawServiceNames = financials.serviceNamesJoined || appt.service?.name || 'Servicio Barbería'
+      const totalDurationMin = Number(financials.totalDuration || appt.service?.duration || 30)
+      const serviceDisplay = `${rawServiceNames} (${totalDurationMin} min)`
       const barberName = (appt.barber?.name || 'Tu barbero').trim()
       const clientName = (appt.client?.name || 'Cliente').trim()
       const locationLabel = formatBusinessLocationLabel(appt.business.name, appt.business.company?.name)
@@ -1063,6 +1098,24 @@ _Tu cita quedará confirmada definitivamente una vez la barbería verifique el c
       // Clave única ligada al instante exacto de la cita: si reprograma, recibirá recordatorio para la nueva fecha
       const idempotencyKey = buildWhatsAppIdempotencyKey('REMINDER', appt.id, new Date(appt.date).toISOString())
 
+      // Si el cliente YA confirmó su asistencia previamente y estamos dentro de la ventana de 24h de Meta,
+      // evitamos volver a pedirle "Sí, asistiré" y enviamos un recordatorio limpio con opciones opcionales.
+      const isInside24h = await this.isWithin24HourWindow(appt.businessId, clientPhone)
+      const skipTemplateBecauseAlreadyConfirmed = Boolean(appt.clientConfirmedAttendance && isInside24h)
+      const alreadyConfirmedInteractive: WhatsAppInteractiveMessageSpec | undefined =
+        skipTemplateBecauseAlreadyConfirmed
+          ? {
+              type: 'button',
+              headerText: 'Recordatorio de tu cita',
+              bodyText: `🔔 Hola *${clientName}*, te recordamos tu próxima cita en *${locationLabel}*.\n\n✅ *Tu asistencia ya está confirmada.*\n📅 *Fecha:* ${formattedDate}\n⏰ *Hora:* ${formattedTime}\n💈 *Profesional:* ${barberName}\n✂️ *Servicios:* ${serviceDisplay}\n🔖 *Código:* ${appt.reservationCode}\n\n📲 *Gestionar en web:* ${reservationUrl}`,
+              footerText: 'Te esperamos puntualmente',
+              buttons: [
+                { id: `RESCHEDULE_${appt.id}`, title: '🔄 Reprogramar' },
+                { id: `CANCEL_${appt.id}`, title: '❌ Cancelar cita' },
+              ],
+            }
+          : undefined
+
       return await this.sendSmartMessage({
         businessId: appt.businessId,
         to: clientPhone,
@@ -1072,6 +1125,8 @@ _Tu cita quedará confirmada definitivamente una vez la barbería verifique el c
         appointmentId: appt.id,
         tag: 'REMINDER',
         idempotencyKey,
+        skipTemplate: skipTemplateBecauseAlreadyConfirmed,
+        interactiveInside24h: alreadyConfirmedInteractive,
       })
     } catch (err: unknown) {
       console.error('Error en sendAppointmentReminder:', err)
@@ -1156,6 +1211,7 @@ _Tu cita quedará confirmada definitivamente una vez la barbería verifique el c
         },
       ]
 
+      const tokenVersion = Number(financials.meta.managementTokenVersion || 1)
       return await this.sendSmartMessage({
         businessId: appt.businessId,
         to: clientPhone,
@@ -1164,7 +1220,7 @@ _Tu cita quedará confirmada definitivamente una vez la barbería verifique el c
         fallbackText: renderedBody,
         appointmentId: appt.id,
         tag: 'CANCELLATION',
-        idempotencyKey: buildWhatsAppIdempotencyKey('CANCELLATION', appt.id),
+        idempotencyKey: buildWhatsAppIdempotencyKey('CANCELLATION', appt.id, `v${tokenVersion}`),
       })
     } catch (err) {
       console.error('Error en sendAppointmentCancellation:', err)
@@ -1235,7 +1291,9 @@ _Tu cita quedará confirmada definitivamente una vez la barbería verifique el c
       const clientName = (appt.client?.name || 'Cliente').trim()
       const locationLabel = formatBusinessLocationLabel(appt.business.name, appt.business.company?.name)
       const barberName = (appt.barber?.name || 'tu barbero').trim()
-      const serviceDisplay = financials.serviceNamesJoined || appt.service?.name || 'Servicio'
+      const rawServiceNames = financials.serviceNamesJoined || appt.service?.name || 'Servicio'
+      const totalDurationMin = Number(financials.totalDuration || appt.service?.duration || 30)
+      const serviceDisplay = `${rawServiceNames} (${totalDurationMin} min)`
 
       const renderedBody = this.renderTemplate(DEFAULT_RESCHEDULE_TEMPLATE, {
         clientName,

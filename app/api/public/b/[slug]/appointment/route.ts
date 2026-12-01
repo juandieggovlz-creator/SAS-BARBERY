@@ -10,6 +10,7 @@ import { resolveAppointmentFinancials } from '@/lib/booking/booking-metadata'
 import { parseBusinessDepositConfig, formatPaymentMethodsSummary } from '@/lib/booking/deposit-config'
 import {
   BookingEngineError,
+  confirmAppointmentAttendance,
   resolveAppointmentCancellation,
   rescheduleCentralizedBooking,
   submitDepositProof,
@@ -382,9 +383,15 @@ export async function POST(
       depositStatus: financials.depositStatus,
     })
 
-    // ── ACCIÓN 1: Confirmar asistencia ──
+    // ── ACCIÓN 1: Confirmar asistencia (centralizada e idempotente) ──
     if (action === 'CONFIRM_ATTENDANCE') {
-      if (appointment.clientConfirmedAttendance) {
+      const attendanceRes = await confirmAppointmentAttendance({
+        appointmentId: appointment.id,
+        businessId: business.id,
+        source: 'PUBLIC_WEB',
+      })
+
+      if (attendanceRes.alreadyConfirmed) {
         return secureJson({
           success: true,
           idempotent: true,
@@ -392,27 +399,14 @@ export async function POST(
         })
       }
 
-      if (!permissions.canConfirmAttendance) {
-        return secureJson(
-          { error: 'No es posible confirmar asistencia para esta reserva en su estado actual.' },
-          409
-        )
-      }
-
-      const updated = await prisma.appointment.update({
-        where: { id: appointment.id },
-        data: {
-          status: 'CONFIRMED',
-          clientConfirmedAttendance: true,
-          confirmedViaWhatsAppAt: new Date(),
-        },
-        select: { id: true, status: true, clientConfirmedAttendance: true },
-      })
-
       return secureJson({
         success: true,
         message: '¡Asistencia confirmada con éxito! Te esperamos puntualmente.',
-        appointment: updated,
+        appointment: {
+          id: attendanceRes.appointment.id,
+          status: attendanceRes.appointment.status,
+          clientConfirmedAttendance: attendanceRes.appointment.clientConfirmedAttendance,
+        },
       })
     }
 

@@ -596,7 +596,7 @@ async function main() {
       phoneNumberId: testPhoneId,
       wabaId: testWabaId,
       customerPhone,
-      customerName: 'Carlos Prueba',
+      customerName: '🔥 El Capo 💈',
       message: {
         id: nextMsgId(),
         from: customerPhone,
@@ -607,9 +607,53 @@ async function main() {
         },
       },
     })
+    // Primera reserva: debe solicitar el nombre completo explícito (NO usar el apodo con emojis de WhatsApp)
+    lastMsg = capturedInteractive.at(-1)!
+    assert.equal(lastMsg.builtPayload.type, 'button', 'Client name prompt must provide escape reply buttons')
+    assert.ok(
+      lastMsg.builtPayload.body.text.includes('nombre completo'),
+      'First booking must ask for explicit client full name instead of WhatsApp nickname'
+    )
+
+    // Probar validación de nombre inválido (emojis/números) sin perder el progreso
+    await sendSignedWebhookEvent({
+      phoneNumberId: testPhoneId,
+      wabaId: testWabaId,
+      customerPhone,
+      customerName: '🔥 El Capo 💈',
+      message: {
+        id: nextMsgId(),
+        from: customerPhone,
+        type: 'text',
+        text: { body: '🔥💈 12345' },
+      },
+    })
+    lastMsg = capturedInteractive.at(-1)!
+    assert.ok(
+      lastMsg.builtPayload.body.text.includes('⚠️'),
+      'Invalid client name must reprompt politely without resetting booking'
+    )
+
+    // Enviar nombre real válido -> pasa al resumen de reserva con el nombre confirmado
+    await sendSignedWebhookEvent({
+      phoneNumberId: testPhoneId,
+      wabaId: testWabaId,
+      customerPhone,
+      customerName: '🔥 El Capo 💈',
+      message: {
+        id: nextMsgId(),
+        from: customerPhone,
+        type: 'text',
+        text: { body: 'carlos mendoza' },
+      },
+    })
     lastMsg = capturedInteractive.at(-1)!
     assert.equal(lastMsg.builtPayload.type, 'button', 'Booking summary must use native reply buttons')
-    console.log('✓ 3.6 Paginated time slots & Booking Summary reply buttons verified')
+    assert.ok(
+      lastMsg.builtPayload.body.text.includes('Carlos Mendoza'),
+      'Booking summary must display the client-confirmed full name'
+    )
+    console.log('✓ 3.6 Paginated time slots, Explicit Client Identification & Booking Summary verified')
 
     // Paso 7: Navegación hacia atrás / modificación puntual desde el resumen (BOOK_EDIT -> EDIT_STEP_BARBER -> Barber 2)
     await sendSignedWebhookEvent({
@@ -679,12 +723,13 @@ async function main() {
     })
     console.log('✓ 3.7 Step-back editing preserved services & date seamlessly')
 
-    // Paso 8: Confirmar Reserva (BOOK_CONFIRM) y verificar sincronización en base de datos centralizada
+    // Paso 8: Confirmar Reserva (BOOK_CONFIRM) y verificar sincronización + UNIFICACIÓN sin mensaje redundante
+    const interactiveCountBeforeConfirm = capturedInteractive.length
     await sendSignedWebhookEvent({
       phoneNumberId: testPhoneId,
       wabaId: testWabaId,
       customerPhone,
-      customerName: 'Carlos Prueba',
+      customerName: '🔥 El Capo 💈',
       message: {
         id: nextMsgId(),
         from: customerPhone,
@@ -696,6 +741,13 @@ async function main() {
       },
     })
 
+    // Verificar que NO se envió un segundo mensaje conversacional redundante cuando la plantilla oficial ya se despachó
+    assert.equal(
+      capturedInteractive.length,
+      interactiveCountBeforeConfirm,
+      'Must NOT send a redundant conversational message after official confirmation template succeeds'
+    )
+
     const dbAppts = await prisma.appointment.findMany({
       where: { businessId: business.id },
       include: { service: true, barber: true, client: true },
@@ -703,6 +755,7 @@ async function main() {
     assert.equal(dbAppts.length, 1, 'Exactly 1 centralized appointment must be created')
     const bookedAppt = dbAppts[0]
     const fin = resolveAppointmentFinancials(bookedAppt)
+    assert.equal(bookedAppt.client.name, 'Carlos Mendoza', 'Booked client must use explicitly confirmed name, never WhatsApp nickname')
     assert.equal(bookedAppt.barberId, barber2.id)
     assert.equal(fin.meta.services?.length, 2, 'Multi-service metadata must be saved in centralized booking')
     assert.equal(fin.totalDuration, 60, 'Combined duration must be 60 min')
@@ -711,7 +764,7 @@ async function main() {
       Number(createdServices[0].price) + Number(createdServices[1].price),
       'Combined price must match sum of selected services'
     )
-    console.log(`✓ 3.8 Centralized multi-service booking created & synced: ${bookedAppt.reservationCode}`)
+    console.log(`✓ 3.8 Centralized multi-service booking synced with confirmed name & single unified confirmation: ${bookedAppt.reservationCode}`)
 
     // Paso 9: Reprogramación mediante botones nativos (MENU_MY_APPTS -> APPT_RESCHEDULE -> nueva fecha/hora -> BOOK_CONFIRM)
     await sendSignedWebhookEvent({

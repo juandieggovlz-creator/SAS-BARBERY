@@ -46,6 +46,8 @@ interface Appointment {
   reservationCode: string
   date: string
   status: 'PENDING' | 'CONFIRMED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW'
+  clientConfirmedAttendance?: boolean
+  confirmedViaWhatsAppAt?: string | null
   paymentMethod?: string
   paidAt?: string
   depositRequired?: number
@@ -971,6 +973,14 @@ export default function AppointmentsPage() {
                                 <option value="CANCELLED" className="bg-white text-zinc-950 dark:bg-zinc-900 dark:text-zinc-50 font-bold py-1">CANCELADA</option>
                                 <option value="NO_SHOW" className="bg-white text-zinc-950 dark:bg-zinc-900 dark:text-zinc-50 font-bold py-1">NO ASISTIÓ</option>
                               </select>
+                              {appt.clientConfirmedAttendance && appt.status !== 'CANCELLED' && appt.status !== 'COMPLETED' && (
+                                <span
+                                  title="El cliente confirmó explícitamente su asistencia"
+                                  className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-700/60 text-[9px] font-black uppercase tracking-wider w-fit"
+                                >
+                                  ✓ Asistencia confirmada
+                                </span>
+                              )}
                             </td>
 
                             {/* Estado de Pago / Anticipo */}

@@ -341,10 +341,10 @@ export async function POST(request: Request) {
                   message.interactive?.type === 'button_reply'
                     ? 'button_reply'
                     : message.interactive?.type === 'list_reply'
-                    ? 'list_reply'
-                    : message.button
-                    ? 'template_button'
-                    : null
+                      ? 'list_reply'
+                      : message.button
+                        ? 'template_button'
+                        : null
 
                 const interactiveId: string =
                   message.interactive?.button_reply?.id ||
@@ -420,8 +420,8 @@ export async function POST(request: Request) {
                         (interactiveType === 'list_reply'
                           ? `[Lista: ${interactiveTitle} (${interactiveId})]`
                           : interactiveType
-                          ? `[Botón: ${interactiveTitle} (${interactiveId})]`
-                          : '[Mensaje interactivo de cliente]'),
+                            ? `[Botón: ${interactiveTitle} (${interactiveId})]`
+                            : '[Mensaje interactivo de cliente]'),
                       sentAt: new Date(),
                       rawPayload: {
                         metaMessageId: messageId,
@@ -556,9 +556,19 @@ export async function POST(request: Request) {
                           tag: 'CANCEL_REJECTED_PAST_OR_COMPLETED'
                         })
                       } else {
-                        await prisma.appointment.update({
-                          where: { id: apptToCancel.id },
-                          data: { status: 'CANCELLED' }
+                        const { resolveAppointmentCancellation } = await import('@/lib/booking/booking-engine')
+                        const { resolveAppointmentFinancials } = await import('@/lib/booking/booking-metadata')
+                        const cancelFin = resolveAppointmentFinancials(apptToCancel)
+
+                        await resolveAppointmentCancellation({
+                          appointmentId: apptToCancel.id,
+                          businessId: apptToCancel.businessId,
+                          resolutionType: cancelFin.isDepositApproved
+                            ? 'PENDING_RESOLUTION'
+                            : 'NO_PAYMENT_CANCEL',
+                          reason: 'Cancelada por el cliente mediante botón interactivo de WhatsApp',
+                          verifiedByUserId: apptToCancel.clientId || 'client_whatsapp_button',
+                          verifiedByName: apptToCancel.client?.name || 'Cliente WhatsApp',
                         })
 
                         try {
@@ -569,27 +579,30 @@ export async function POST(request: Request) {
                             businessId: apptToCancel.businessId,
                             barberId: apptToCancel.barberId,
                             clientName: apptToCancel.client?.name,
-                            serviceName: apptToCancel.service?.name
+                            serviceName: cancelFin.serviceNamesJoined || apptToCancel.service?.name
                           })
                         } catch {
                           // Sin suscripciones push activas
                         }
 
-                        const branchBookingUrl = getPublicPageUrl(apptToCancel.business?.slug || integration.business.slug)
-                        await WhatsAppService.sendInteractiveMessage({
-                          businessId: integration.businessId,
-                          to: cleanFrom,
-                          appointmentId: apptToCancel.id,
-                          tag: 'BUTTON_CANCEL_CONFIRMED',
-                          interactive: {
-                            type: 'button',
-                            bodyText: `❌ Tu cita (${apptToCancel.reservationCode}) con *${apptToCancel.barber?.name || 'tu barbero'}* ha sido cancelada exitosamente.\n\n🔗 Si deseas agendar en otro momento:\n${branchBookingUrl}`,
-                            buttons: [
-                              { id: 'MENU_BOOK', title: '📅 Nueva reserva' },
-                              { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' }
-                            ]
-                          }
-                        })
+                        const cancelNotifyRes = await WhatsAppService.sendAppointmentCancellation(apptToCancel.id)
+                        if (!cancelNotifyRes.success || cancelNotifyRes.messageId === 'skipped_by_owner_toggle') {
+                          const branchBookingUrl = getPublicPageUrl(apptToCancel.business?.slug || integration.business.slug)
+                          await WhatsAppService.sendInteractiveMessage({
+                            businessId: integration.businessId,
+                            to: cleanFrom,
+                            appointmentId: apptToCancel.id,
+                            tag: 'BUTTON_CANCEL_CONFIRMED',
+                            interactive: {
+                              type: 'button',
+                              bodyText: `❌ Tu cita (${apptToCancel.reservationCode}) con *${apptToCancel.barber?.name || 'tu barbero'}* ha sido cancelada exitosamente.\n\n🔗 Si deseas agendar en otro momento:\n${branchBookingUrl}`,
+                              buttons: [
+                                { id: 'MENU_BOOK', title: '📅 Nueva reserva' },
+                                { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' }
+                              ]
+                            }
+                          })
+                        }
                       }
                     }
 
@@ -723,34 +736,58 @@ export async function POST(request: Request) {
                           tag: 'BUTTON_ALREADY_CONFIRMED'
                         })
                       } else {
-                        // Confirmar asistencia de forma idempotente
-                        await prisma.appointment.update({
-                          where: { id: appt.id },
-                          data: {
-                            status: 'CONFIRMED',
-                            clientConfirmedAttendance: true,
-                            confirmedViaWhatsAppAt: new Date()
-                          }
-                        })
-
-                        const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(
-                          new Date(appt.date),
-                          appt.business?.timezone
+                        // Confirmar asistencia de forma centralizada e idempotente (respetando anticipo obligatorio)
+                        const { confirmAppointmentAttendance, BookingEngineError } = await import(
+                          '@/lib/booking/booking-engine'
                         )
-                        await WhatsAppService.sendInteractiveMessage({
-                          businessId: integration.businessId,
-                          to: cleanFrom,
-                          appointmentId: appt.id,
-                          tag: 'BUTTON_CONFIRM_ATTENDANCE',
-                          interactive: {
-                            type: 'button',
-                            bodyText: `✅ ¡Excelente, *${appt.client?.name || 'Cliente'}*! Tu asistencia a la cita del *${formattedDate}* a las *${formattedTime}* con *${appt.barber?.name || 'tu barbero'}* ha sido confirmada con éxito. 💈✂️\n\n¡Te esperamos puntualmente en *${appt.business?.name || integration.business.name}*!`,
-                            buttons: [
-                              { id: 'MENU_MY_APPTS', title: '📋 Mis citas' },
-                              { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' }
-                            ]
+                        try {
+                          const attendanceRes = await confirmAppointmentAttendance({
+                            appointmentId: appt.id,
+                            businessId: appt.businessId,
+                            source: 'WHATSAPP',
+                          })
+
+                          if (attendanceRes.alreadyConfirmed) {
+                            await WhatsAppService.sendDirectMessage({
+                              businessId: integration.businessId,
+                              to: cleanFrom,
+                              text: `ℹ️ Tu asistencia a esta cita ya se encuentra confirmada. ¡Te esperamos!`,
+                              appointmentId: appt.id,
+                              tag: 'BUTTON_ALREADY_CONFIRMED',
+                            })
+                          } else {
+                            const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(
+                              new Date(appt.date),
+                              appt.business?.timezone
+                            )
+                            await WhatsAppService.sendInteractiveMessage({
+                              businessId: integration.businessId,
+                              to: cleanFrom,
+                              appointmentId: appt.id,
+                              tag: 'BUTTON_CONFIRM_ATTENDANCE',
+                              interactive: {
+                                type: 'button',
+                                bodyText: `✅ ¡Excelente, *${appt.client?.name || 'Cliente'}*! Tu asistencia a la cita del *${formattedDate}* a las *${formattedTime}* con *${appt.barber?.name || 'tu barbero'}* ha sido confirmada con éxito. 💈✂️\n\n¡Te esperamos puntualmente en *${appt.business?.name || integration.business.name}*!`,
+                                buttons: [
+                                  { id: 'MENU_MY_APPTS', title: '📋 Mis citas' },
+                                  { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+                                ],
+                              },
+                            })
                           }
-                        })
+                        } catch (confirmErr: unknown) {
+                          const msg =
+                            confirmErr instanceof BookingEngineError
+                              ? confirmErr.message
+                              : 'No es posible confirmar asistencia para esta cita en este momento.'
+                          await WhatsAppService.sendDirectMessage({
+                            businessId: integration.businessId,
+                            to: cleanFrom,
+                            text: `ℹ️ ${msg}`,
+                            appointmentId: appt.id,
+                            tag: 'BUTTON_CONFIRM_BLOCKED',
+                          })
+                        }
                       }
                     }
                     continue
@@ -990,7 +1027,7 @@ export async function POST(request: Request) {
                                     title: 'Comprobante de anticipo recibido por WhatsApp',
                                     message: `${pendingDepositAppt.client?.name || 'Cliente'} envió un comprobante para la cita #${pendingDepositAppt.reservationCode}. Pendiente de verificación manual.`,
                                   })),
-                                }).catch(() => {})
+                                }).catch(() => { })
                               }
 
                               // Alerta opcional por WhatsApp al teléfono del negocio (idempotente)
@@ -1009,7 +1046,7 @@ export async function POST(request: Request) {
                                     messageId || String(Date.now())
                                   ),
                                   text: `💳 *Nuevo comprobante de anticipo recibido*\n\n👤 *Cliente:* ${pendingDepositAppt.client?.name || 'Cliente'}\n🔖 *Código:* ${pendingDepositAppt.reservationCode}\n\nIngresa a tu panel de BarberOS para verificar y aprobar el pago manualmente.`,
-                                }).catch(() => {})
+                                }).catch(() => { })
                               }
 
                               const manageUrl = buildSecureBookingManagementUrl({

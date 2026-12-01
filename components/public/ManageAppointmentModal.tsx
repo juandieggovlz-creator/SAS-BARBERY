@@ -821,16 +821,23 @@ export function ManageAppointmentModal({
               {!showCancelPrompt && (
                 <div className="space-y-2.5 pt-1">
                   {perms.canConfirmAttendance ? (
-                    <button
-                      type="button"
-                      disabled={submittingAction}
-                      onClick={handleConfirmAttendance}
-                      className="w-full min-h-[46px] py-3 px-4 rounded-xl font-bold text-sm text-black flex items-center justify-center gap-2 transition-all shadow-lg"
-                      style={{ backgroundColor: accent }}
-                    >
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>{submittingAction ? 'Confirmando...' : 'Confirmar asistencia'}</span>
-                    </button>
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        disabled={submittingAction}
+                        onClick={handleConfirmAttendance}
+                        className="w-full min-h-[46px] py-3 px-4 rounded-xl font-bold text-sm text-black flex items-center justify-center gap-2 transition-all shadow-lg"
+                        style={{ backgroundColor: accent }}
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>{submittingAction ? 'Confirmando...' : 'Confirmar asistencia (opcional)'}</span>
+                      </button>
+                      {appointment.status === 'CONFIRMED' && (
+                        <p className="text-[11px] text-center text-white/55">
+                          Tu reserva ya está confirmada y tu horario asegurado. Este botón solo avisa al barbero que asistirás puntualmente.
+                        </p>
+                      )}
+                    </div>
                   ) : appointment.clientConfirmedAttendance && !isCancelled && !isCompleted ? (
                     <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center justify-center gap-2 text-emerald-300 text-xs font-semibold">
                       <CheckCircle2 className="w-4 h-4" />

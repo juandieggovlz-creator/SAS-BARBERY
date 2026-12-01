@@ -21,6 +21,7 @@ import {
   createCentralizedBooking,
   normalizeCustomerPhone,
   rescheduleCentralizedBooking,
+  resolveAppointmentCancellation,
 } from '@/lib/booking/booking-engine'
 import {
   calculateDepositAmount,
@@ -69,6 +70,13 @@ export interface ConversationSessionMeta {
   slotPage?: number
   slots?: Record<string, { timeStr: string; barberId: string; displayTime: string }>
   confirmedSlot?: { timeStr: string; barberId: string; displayTime: string }
+
+  // Identificación explícita del cliente (sin depender del apodo de WhatsApp)
+  clientNameStep?: 'CONFIRMING' | 'ENTERING' | null
+  confirmedClientName?: string | null
+  existingClientId?: string | null
+  existingClientName?: string | null
+  clientNameConfirmed?: boolean
 
   // Edición sin pérdida de progreso desde el resumen
   editingStepMenuOpen?: boolean
@@ -250,6 +258,98 @@ export function parseFlexibleCustomDate(input: string, referenceNow = new Date()
   }
 
   return null
+}
+
+const RESERVED_NAME_WORDS = new Set([
+  'menu',
+  'menú',
+  'inicio',
+  'volver',
+  'atras',
+  'atrás',
+  'cancelar',
+  'salir',
+  'si',
+  'sí',
+  'no',
+  'ok',
+  'hola',
+  'buenas',
+  'ayuda',
+  'asesor',
+  'reservar',
+  'confirmar',
+])
+
+/**
+ * Limpia y valida el nombre completo ingresado por el cliente en WhatsApp.
+ * Rechaza emojis sueltos, números puros, comandos de navegación o textos demasiado cortos.
+ */
+export function sanitizeAndValidateClientName(rawInput: string): {
+  valid: boolean
+  name?: string
+  error?: string
+} {
+  // Eliminar caracteres de control, emojis y símbolos decorativos conservando letras, espacios, apóstrofes y guiones
+  const stripped = (rawInput || '')
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}]/gu, ' ')
+    .replace(/[^\p{L}\s'-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  if (!stripped || stripped.length < 2) {
+    return {
+      valid: false,
+      error: 'Por favor escribe tu nombre real usando letras (ej. *Carlos Mendoza*).',
+    }
+  }
+
+  if (stripped.length > 80) {
+    return {
+      valid: false,
+      error: 'El nombre es demasiado largo. Escribe únicamente tu nombre y apellido (máx. 80 caracteres).',
+    }
+  }
+
+  const lower = stripped.toLowerCase()
+  if (RESERVED_NAME_WORDS.has(lower)) {
+    return {
+      valid: false,
+      error: 'Ese texto parece un comando. Por favor escribe tu nombre completo (ej. *Carlos Mendoza*).',
+    }
+  }
+
+  const lettersOnly = stripped.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ]/g, '')
+  if (lettersOnly.length < 2) {
+    return {
+      valid: false,
+      error: 'Por favor ingresa un nombre válido de al menos 2 letras.',
+    }
+  }
+
+  // Capitalización limpia preservando tildes
+  const formatted = stripped
+    .split(' ')
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ')
+
+  return { valid: true, name: formatted }
+}
+
+function isUsableStoredClientName(name?: string | null): boolean {
+  const clean = (name || '').trim()
+  if (!clean || clean.length < 2) return false
+  const lower = clean.toLowerCase()
+  if (
+    lower === 'cliente' ||
+    lower === 'cliente whatsapp' ||
+    lower === 'sin nombre' ||
+    lower === 'usuario'
+  ) {
+    return false
+  }
+  return sanitizeAndValidateClientName(clean).valid
 }
 
 function buildBookingWebUrl(slug: string, reservationCode?: string | null): string {
@@ -799,6 +899,28 @@ export class WhatsAppConversationEngine {
         branchIds: servedBranches.map((b) => b.id),
         branchSlug: targetBranch.slug,
         page: 0,
+      })
+    }
+
+    if (actionId === 'EDIT_STEP_NAME') {
+      const svcIds = getSelectedServiceIds()
+      const savedSlot = currentMeta.confirmedSlot || {
+        timeStr: conv.selectedTime || '10:00',
+        barberId: conv.selectedBarberId || '',
+        displayTime: WhatsAppAvailabilityHelper.format12Hour(conv.selectedTime || '10:00'),
+      }
+      return await this.promptClientNameInput({
+        integrationBusinessId: businessId,
+        targetBranch,
+        customerPhone: cleanFrom,
+        convId: conv.id,
+        serviceIds: svcIds,
+        chosenDate: conv.selectedDate!,
+        chosenSlot: savedSlot,
+        currentMeta: { ...currentMeta, editingStepMenuOpen: false },
+        prefixNotice: currentMeta.confirmedClientName
+          ? `✏️ Nombre actual: *${currentMeta.confirmedClientName}*`
+          : undefined,
       })
     }
 
@@ -1489,6 +1611,20 @@ export class WhatsAppConversationEngine {
           })
         }
 
+        const isReschedule = Boolean(conv.selectedAppointmentId)
+        if (!isReschedule && (!currentMeta.clientNameConfirmed || !currentMeta.confirmedClientName)) {
+          return await this.promptClientIdentification({
+            integrationBusinessId: businessId,
+            targetBranch,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            chosenDate: conv.selectedDate!,
+            chosenSlot,
+            currentMeta,
+          })
+        }
+
         return await this.renderBookingSummary({
           integrationBusinessId: businessId,
           targetBranch,
@@ -1497,13 +1633,177 @@ export class WhatsAppConversationEngine {
           serviceIds: svcIds,
           chosenDate: conv.selectedDate!,
           chosenSlot,
-          isReschedule: Boolean(conv.selectedAppointmentId),
+          isReschedule,
           currentMeta,
         })
       }
 
       case 'CONFIRMING_BOOKING': {
         const svcIds = getSelectedServiceIds()
+
+        // Sub-estado A: Confirmar o cambiar el nombre de un cliente ya registrado en este negocio
+        if (currentMeta.clientNameStep === 'CONFIRMING') {
+          const savedSlot = currentMeta.confirmedSlot || {
+            timeStr: conv.selectedTime || '10:00',
+            barberId: conv.selectedBarberId || '',
+            displayTime: WhatsAppAvailabilityHelper.format12Hour(conv.selectedTime || '10:00'),
+          }
+
+          if (rawText === '0' || ['atras', 'atrás', 'volver'].includes(lowerText)) {
+            return await this.promptTimeSelection({
+              integrationBusinessId: businessId,
+              targetBusinessId,
+              targetBranchName: targetBranch.name,
+              targetBranchSlug: targetBranch.slug,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              serviceIds: svcIds,
+              barberId: currentMeta.barberStepShown ? conv.selectedBarberId : null,
+              chosenDate: conv.selectedDate!,
+              excludeAppointmentId: conv.selectedAppointmentId,
+              page: 0,
+              currentMeta: { ...currentMeta, clientNameStep: null },
+            })
+          }
+
+          if (
+            actionId === 'NAME_KEEP' ||
+            rawText === '1' ||
+            ['si', 'sí', 'usar', 'confirmar', 'correcto', 'ese', 'mantener'].includes(lowerText)
+          ) {
+            const keptName = currentMeta.existingClientName || currentMeta.confirmedClientName
+            if (keptName && isUsableStoredClientName(keptName)) {
+              return await this.renderBookingSummary({
+                integrationBusinessId: businessId,
+                targetBranch,
+                customerPhone: cleanFrom,
+                convId: conv.id,
+                serviceIds: svcIds,
+                chosenDate: conv.selectedDate!,
+                chosenSlot: savedSlot,
+                isReschedule: false,
+                currentMeta: {
+                  ...currentMeta,
+                  clientNameStep: null,
+                  confirmedClientName: keptName,
+                  clientNameConfirmed: true,
+                },
+              })
+            }
+          }
+
+          if (
+            actionId === 'NAME_CHANGE' ||
+            rawText === '2' ||
+            lowerText.includes('cambiar') ||
+            lowerText.includes('modificar') ||
+            lowerText.includes('otro') ||
+            lowerText === 'no'
+          ) {
+            return await this.promptClientNameInput({
+              integrationBusinessId: businessId,
+              targetBranch,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              serviceIds: svcIds,
+              chosenDate: conv.selectedDate!,
+              chosenSlot: savedSlot,
+              currentMeta,
+            })
+          }
+
+          if (!actionId && rawText.trim().split(/\s+/).length >= 2) {
+            const parsedDirect = sanitizeAndValidateClientName(rawText)
+            if (parsedDirect.valid && parsedDirect.name) {
+              return await this.renderBookingSummary({
+                integrationBusinessId: businessId,
+                targetBranch,
+                customerPhone: cleanFrom,
+                convId: conv.id,
+                serviceIds: svcIds,
+                chosenDate: conv.selectedDate!,
+                chosenSlot: savedSlot,
+                isReschedule: false,
+                currentMeta: {
+                  ...currentMeta,
+                  clientNameStep: null,
+                  confirmedClientName: parsedDirect.name,
+                  clientNameConfirmed: true,
+                },
+              })
+            }
+          }
+
+          return await this.promptClientIdentification({
+            integrationBusinessId: businessId,
+            targetBranch,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            chosenDate: conv.selectedDate!,
+            chosenSlot: savedSlot,
+            currentMeta,
+            prefixNotice: '⚠️ Por favor elige si deseas conservar tu nombre registrado o cambiarlo:',
+          })
+        }
+
+        // Sub-estado B: Captura de nombre completo en primera reserva o edición de nombre
+        if (currentMeta.clientNameStep === 'ENTERING') {
+          const savedSlot = currentMeta.confirmedSlot || {
+            timeStr: conv.selectedTime || '10:00',
+            barberId: conv.selectedBarberId || '',
+            displayTime: WhatsAppAvailabilityHelper.format12Hour(conv.selectedTime || '10:00'),
+          }
+
+          if (rawText === '0' || ['atras', 'atrás', 'volver'].includes(lowerText)) {
+            return await this.promptTimeSelection({
+              integrationBusinessId: businessId,
+              targetBusinessId,
+              targetBranchName: targetBranch.name,
+              targetBranchSlug: targetBranch.slug,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              serviceIds: svcIds,
+              barberId: currentMeta.barberStepShown ? conv.selectedBarberId : null,
+              chosenDate: conv.selectedDate!,
+              excludeAppointmentId: conv.selectedAppointmentId,
+              page: 0,
+              currentMeta: { ...currentMeta, clientNameStep: null },
+            })
+          }
+
+          const validation = sanitizeAndValidateClientName(rawText)
+          if (!validation.valid || !validation.name) {
+            return await this.promptClientNameInput({
+              integrationBusinessId: businessId,
+              targetBranch,
+              customerPhone: cleanFrom,
+              convId: conv.id,
+              serviceIds: svcIds,
+              chosenDate: conv.selectedDate!,
+              chosenSlot: savedSlot,
+              currentMeta,
+              prefixNotice: `⚠️ ${validation.error || 'Nombre no válido.'}`,
+            })
+          }
+
+          return await this.renderBookingSummary({
+            integrationBusinessId: businessId,
+            targetBranch,
+            customerPhone: cleanFrom,
+            convId: conv.id,
+            serviceIds: svcIds,
+            chosenDate: conv.selectedDate!,
+            chosenSlot: savedSlot,
+            isReschedule: false,
+            currentMeta: {
+              ...currentMeta,
+              clientNameStep: null,
+              confirmedClientName: validation.name,
+              clientNameConfirmed: true,
+            },
+          })
+        }
 
         if (actionId === 'EDIT_BACK_SUMMARY') {
           const savedSlot = currentMeta.confirmedSlot || {
@@ -1569,6 +1869,17 @@ export class WhatsAppConversationEngine {
                     title: '✂️ Agregar / Quitar',
                     description: 'Modificar los servicios de tu cita',
                   },
+                  ...(!conv.selectedAppointmentId
+                    ? [
+                        {
+                          id: 'EDIT_STEP_NAME',
+                          title: '🙋 Cambiar nombre',
+                          description: currentMeta.confirmedClientName
+                            ? `Actual: ${currentMeta.confirmedClientName}`
+                            : 'Corregir el nombre de tu reserva',
+                        },
+                      ]
+                    : []),
                 ],
               },
               {
@@ -1640,26 +1951,55 @@ export class WhatsAppConversationEngine {
                 },
               })
 
-              await WhatsAppService.sendAppointmentRescheduled(rescheduled.id, appointmentDate)
+              const reschedSendResult = await WhatsAppService.sendAppointmentRescheduled(
+                rescheduled.id,
+                appointmentDate
+              )
 
-              const webLink = buildSecureBookingManagementUrl({
-                slug: targetBranch.slug,
-                appointmentId: rescheduled.id,
-                businessId: targetBusinessId,
-                reservationCode: rescheduled.reservationCode,
-                appointmentDate: rescheduled.date,
-              })
-              const doneSpec: WhatsAppInteractiveMessageSpec = {
-                type: 'button',
-                bodyText: `✅ *¡Cita reprogramada con éxito en ${targetBranch.name}!*\n\n🔖 *Código:* ${rescheduled.reservationCode}\n📲 *Gestionar en web:* ${webLink}`,
-                buttons: [
-                  { id: 'MENU_MY_APPTS', title: '📋 Ver mis citas' },
-                  { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
-                ],
+              // UNIFICACIÓN: No enviar un segundo mensaje redundante si la notificación oficial ya se entregó.
+              if (
+                !reschedSendResult.success ||
+                reschedSendResult.messageId === 'skipped_by_owner_toggle'
+              ) {
+                const webLink = buildSecureBookingManagementUrl({
+                  slug: targetBranch.slug,
+                  appointmentId: rescheduled.id,
+                  businessId: targetBusinessId,
+                  reservationCode: rescheduled.reservationCode,
+                  appointmentDate: rescheduled.date,
+                })
+                const doneSpec: WhatsAppInteractiveMessageSpec = {
+                  type: 'button',
+                  bodyText: `✅ *¡Cita reprogramada con éxito en ${targetBranch.name}!*\n\n🔖 *Código:* ${rescheduled.reservationCode}\n📲 *Gestionar en web:* ${webLink}`,
+                  buttons: [
+                    { id: 'MENU_MY_APPTS', title: '📋 Ver mis citas' },
+                    { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+                  ],
+                }
+                await this.sendInteractive(businessId, cleanFrom, doneSpec, 'RESCHEDULE_SUCCESS_ACTIONS')
+                return { handled: true, replyText: doneSpec.bodyText, interactiveSent: doneSpec }
               }
-              await this.sendInteractive(businessId, cleanFrom, doneSpec, 'RESCHEDULE_SUCCESS_ACTIONS')
 
-              return { handled: true, replyText: 'Cita reprogramada', interactiveSent: doneSpec }
+              return { handled: true, replyText: 'Cita reprogramada (notificación unificada enviada)' }
+            }
+
+            // Garantizar que el nombre del cliente haya sido confirmado explícitamente (nunca usar apodo sin confirmar)
+            if (!currentMeta.clientNameConfirmed || !currentMeta.confirmedClientName) {
+              const savedSlot = currentMeta.confirmedSlot || {
+                timeStr: conv.selectedTime!,
+                barberId: conv.selectedBarberId || '',
+                displayTime: WhatsAppAvailabilityHelper.format12Hour(conv.selectedTime || '10:00'),
+              }
+              return await this.promptClientIdentification({
+                integrationBusinessId: businessId,
+                targetBranch,
+                customerPhone: cleanFrom,
+                convId: conv.id,
+                serviceIds: svcIds,
+                chosenDate: conv.selectedDate!,
+                chosenSlot: savedSlot,
+                currentMeta,
+              })
             }
 
             const { appointment: newAppointment, financials: bookingFinancials } = await createCentralizedBooking({
@@ -1668,7 +2008,8 @@ export class WhatsAppConversationEngine {
               serviceIds: svcIds,
               barberId: conv.selectedBarberId,
               date: appointmentDate,
-              clientName: ctx.senderName || 'Cliente WhatsApp',
+              clientName: currentMeta.confirmedClientName,
+              updateClientName: true,
               clientPhone: cleanFrom,
               whatsappConsent: true,
               source: 'WHATSAPP',
@@ -1690,31 +2031,39 @@ export class WhatsAppConversationEngine {
               },
             })
 
-            await WhatsAppService.sendAppointmentConfirmation(newAppointment.id)
+            const confirmSendResult = await WhatsAppService.sendAppointmentConfirmation(newAppointment.id)
 
-            // Enlace seguro con token criptográfico
-            const manageUrl = buildSecureBookingManagementUrl({
-              slug: targetBranch.slug,
-              appointmentId: newAppointment.id,
-              businessId: targetBusinessId,
-              reservationCode: newAppointment.reservationCode,
-              appointmentDate: newAppointment.date,
-            })
-            const requiresDepositHold =
-              bookingFinancials.depositRequired > 0 && !bookingFinancials.isDepositApproved
-            const postConfirmSpec: WhatsAppInteractiveMessageSpec = {
-              type: 'button',
-              bodyText: requiresDepositHold
-                ? `⏳ *Reserva temporal creada en ${targetBranch.name}*\n\n🔖 *Código:* ${newAppointment.reservationCode}\n💳 *Anticipo pendiente:* $${Number(bookingFinancials.depositRequired).toLocaleString('es-CO')} COP\n\n📸 *Envía la foto de tu comprobante aquí mismo* o súbela en tu enlace seguro:\n${manageUrl}`
-                : `🎉 *¡Reserva registrada en ${targetBranch.name}!*\n\n🔖 *Código:* ${newAppointment.reservationCode}\n📲 *Gestionar en web:* ${manageUrl}`,
-              buttons: [
-                { id: 'MENU_MY_APPTS', title: '📋 Mis citas' },
-                { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
-              ],
+            // UNIFICACIÓN DE CONFIRMACIÓN:
+            // Si la plantilla oficial (o mensaje estructurado de anticipo) fue enviada exitosamente,
+            // NO enviamos un segundo mensaje redundante con código y enlace repetidos.
+            if (
+              !confirmSendResult.success ||
+              confirmSendResult.messageId === 'skipped_by_owner_toggle'
+            ) {
+              const manageUrl = buildSecureBookingManagementUrl({
+                slug: targetBranch.slug,
+                appointmentId: newAppointment.id,
+                businessId: targetBusinessId,
+                reservationCode: newAppointment.reservationCode,
+                appointmentDate: newAppointment.date,
+              })
+              const requiresDepositHold =
+                bookingFinancials.depositRequired > 0 && !bookingFinancials.isDepositApproved
+              const postConfirmSpec: WhatsAppInteractiveMessageSpec = {
+                type: 'button',
+                bodyText: requiresDepositHold
+                  ? `⏳ *Reserva temporal creada en ${targetBranch.name}*\n\n👤 *Cliente:* ${newAppointment.client.name}\n🔖 *Código:* ${newAppointment.reservationCode}\n💳 *Anticipo pendiente:* $${Number(bookingFinancials.depositRequired).toLocaleString('es-CO')} COP\n\n📸 *Envía la foto de tu comprobante aquí mismo* o súbela en tu enlace seguro:\n${manageUrl}`
+                  : `🎉 *¡Reserva confirmada en ${targetBranch.name}!*\n\n👤 *Cliente:* ${newAppointment.client.name}\n🔖 *Código:* ${newAppointment.reservationCode}\n📲 *Gestionar en web:* ${manageUrl}`,
+                buttons: [
+                  { id: 'MENU_MY_APPTS', title: '📋 Mis citas' },
+                  { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+                ],
+              }
+              await this.sendInteractive(businessId, cleanFrom, postConfirmSpec, 'BOOKING_SUCCESS_ACTIONS')
+              return { handled: true, replyText: postConfirmSpec.bodyText, interactiveSent: postConfirmSpec }
             }
-            await this.sendInteractive(businessId, cleanFrom, postConfirmSpec, 'BOOKING_SUCCESS_ACTIONS')
 
-            return { handled: true, replyText: 'Cita confirmada', interactiveSent: postConfirmSpec }
+            return { handled: true, replyText: 'Cita confirmada (confirmación unificada enviada)' }
           } catch (err: unknown) {
             // PERSISTENCIA CONVERSACIONAL: Si ese turno se ocupó justo antes de confirmar,
             // NO borramos los servicios, barbero ni fecha: volvemos directo a horarios disponibles.
@@ -1896,7 +2245,8 @@ export class WhatsAppConversationEngine {
           })
 
           const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(
-            new Date(appt.date)
+            new Date(appt.date),
+            appt.business?.timezone
           )
           const confirmCancelSpec: WhatsAppInteractiveMessageSpec = {
             type: 'button',
@@ -1928,7 +2278,7 @@ export class WhatsAppConversationEngine {
         ) {
           const appt = await prisma.appointment.findUnique({
             where: { id: activeApptId },
-            include: { business: true, client: true, service: true },
+            include: { business: true, client: true, service: true, payment: true },
           })
 
           if (!appt) {
@@ -1944,10 +2294,18 @@ export class WhatsAppConversationEngine {
             })
           }
 
+          let cancelSendResult: { success: boolean; messageId?: string } = { success: false }
           if (appt.status !== 'CANCELLED' && appt.status !== 'COMPLETED') {
-            await prisma.appointment.update({
-              where: { id: appt.id },
-              data: { status: 'CANCELLED' },
+            const apptFinancials = resolveAppointmentFinancials(appt)
+            await resolveAppointmentCancellation({
+              appointmentId: appt.id,
+              businessId: appt.businessId,
+              resolutionType: apptFinancials.isDepositApproved
+                ? 'PENDING_RESOLUTION'
+                : 'NO_PAYMENT_CANCEL',
+              reason: 'Cancelada por el cliente desde WhatsApp',
+              verifiedByUserId: appt.clientId || 'client_whatsapp',
+              verifiedByName: appt.client?.name || 'Cliente WhatsApp',
             })
 
             try {
@@ -1958,13 +2316,13 @@ export class WhatsAppConversationEngine {
                 businessId: appt.businessId,
                 barberId: appt.barberId,
                 clientName: appt.client?.name,
-                serviceName: appt.service?.name,
+                serviceName: apptFinancials.serviceNamesJoined || appt.service?.name,
               })
             } catch {
               // Ignorar si no hay suscripciones push activas
             }
 
-            await WhatsAppService.sendAppointmentCancellation(appt.id)
+            cancelSendResult = await WhatsAppService.sendAppointmentCancellation(appt.id)
           }
 
           await prisma.whatsAppConversation.update({
@@ -1978,20 +2336,31 @@ export class WhatsAppConversationEngine {
             },
           })
 
-          const webUrl = buildBookingWebUrl(appt.business.slug)
-          const cancelledSpec: WhatsAppInteractiveMessageSpec = {
-            type: 'button',
-            bodyText: `✅ *Tu cita (${appt.reservationCode}) ha sido cancelada.*\n\nCuando desees agendar nuevamente, puedes hacerlo por aquí o en nuestra web:\n${webUrl}`,
-            buttons: [
-              { id: 'MENU_BOOK', title: '📅 Nueva reserva' },
-              { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
-            ],
+          // UNIFICACIÓN: Solo enviar mensaje conversacional de cierre si la plantilla oficial no se envió
+          if (
+            !cancelSendResult.success ||
+            cancelSendResult.messageId === 'skipped_by_owner_toggle'
+          ) {
+            const webUrl = buildBookingWebUrl(appt.business.slug)
+            const cancelledSpec: WhatsAppInteractiveMessageSpec = {
+              type: 'button',
+              bodyText: `✅ *Tu cita (${appt.reservationCode}) ha sido cancelada.*\n\nCuando desees agendar nuevamente, puedes hacerlo por aquí o en nuestra web:\n${webUrl}`,
+              buttons: [
+                { id: 'MENU_BOOK', title: '📅 Nueva reserva' },
+                { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+              ],
+            }
+            await this.sendInteractive(businessId, cleanFrom, cancelledSpec, 'CANCEL_COMPLETED')
+            return {
+              handled: true,
+              replyText: cancelledSpec.bodyText,
+              interactiveSent: cancelledSpec,
+            }
           }
-          await this.sendInteractive(businessId, cleanFrom, cancelledSpec, 'CANCEL_COMPLETED')
+
           return {
             handled: true,
-            replyText: cancelledSpec.bodyText,
-            interactiveSent: cancelledSpec,
+            replyText: 'Cita cancelada (notificación unificada enviada)',
           }
         }
 
@@ -2999,6 +3368,184 @@ export class WhatsAppConversationEngine {
   }
 
   /**
+   * Identificación explícita del cliente antes de confirmar su reserva:
+   * - Si ya existe un cliente registrado para ese teléfono dentro del MISMO negocio (multitenant),
+   *   le permite conservarlo con un toque o modificarlo.
+   * - Si es su primera reserva (o el nombre guardado es genérico), le solicita su nombre completo.
+   * - Nunca utiliza silenciosamente el apodo o emojis del perfil de WhatsApp.
+   */
+  private static async promptClientIdentification(params: {
+    integrationBusinessId: string
+    targetBranch: {
+      id: string
+      name: string
+      slug: string
+      address?: string | null
+    }
+    customerPhone: string
+    convId: string
+    serviceIds: string[]
+    chosenDate: string
+    chosenSlot: { timeStr: string; barberId: string; displayTime: string }
+    currentMeta: ConversationSessionMeta
+    prefixNotice?: string
+  }) {
+    const {
+      integrationBusinessId,
+      targetBranch,
+      customerPhone,
+      convId,
+      serviceIds,
+      chosenDate,
+      chosenSlot,
+      currentMeta,
+      prefixNotice,
+    } = params
+
+    const { cleanPhone, last10Digits } = normalizeCustomerPhone(customerPhone)
+    const existingClient = await prisma.client.findFirst({
+      where: {
+        businessId: targetBranch.id,
+        OR: [
+          { phone: cleanPhone },
+          { phone: customerPhone },
+          ...(last10Digits.length === 10 ? [{ phone: { endsWith: last10Digits } }] : []),
+        ],
+      },
+      select: { id: true, name: true },
+    })
+
+    if (existingClient && isUsableStoredClientName(existingClient.name)) {
+      const firstName = existingClient.name.trim().split(/\s+/)[0] || existingClient.name.trim()
+      const keepLabel = `✅ Soy ${firstName}`.slice(0, 20)
+
+      await prisma.whatsAppConversation.update({
+        where: { id: convId },
+        data: {
+          state: 'CONFIRMING_BOOKING',
+          selectedServiceId: serviceIds[0],
+          selectedBarberId: chosenSlot.barberId,
+          selectedDate: chosenDate,
+          selectedTime: chosenSlot.timeStr,
+          metadata: {
+            ...currentMeta,
+            clientNameStep: 'CONFIRMING',
+            selectedBranchId: targetBranch.id,
+            branchName: targetBranch.name,
+            selectedServiceIds: serviceIds,
+            confirmedSlot: chosenSlot,
+            existingClientId: existingClient.id,
+            existingClientName: existingClient.name.trim(),
+          } as Prisma.InputJsonValue,
+        },
+      })
+
+      const baseBody = `🙋 *Confirma tu nombre para la reserva*\n\nTenemos registrado el nombre *${existingClient.name.trim()}* para este número en *${targetBranch.name}*.\n\n¿Deseas usar este nombre en tu reserva y comprobante?`
+      const bodyText = prefixNotice ? `${prefixNotice}\n\n${baseBody}` : baseBody
+
+      const spec: WhatsAppInteractiveMessageSpec = {
+        type: 'button',
+        headerText: 'Tus datos',
+        bodyText,
+        footerText: 'Conservamos tu horario mientras confirmas',
+        buttons: [
+          { id: 'NAME_KEEP', title: keepLabel },
+          { id: 'NAME_CHANGE', title: '✏️ Cambiar nombre' },
+          { id: 'NAV_BACK_TIME', title: '⬅️ Cambiar hora' },
+        ],
+      }
+
+      await this.sendInteractive(integrationBusinessId, customerPhone, spec, 'CLIENT_NAME_CONFIRM')
+      return { handled: true, replyText: bodyText, interactiveSent: spec }
+    }
+
+    return await this.promptClientNameInput({
+      integrationBusinessId,
+      targetBranch,
+      customerPhone,
+      convId,
+      serviceIds,
+      chosenDate,
+      chosenSlot,
+      currentMeta: {
+        ...currentMeta,
+        existingClientId: existingClient?.id || null,
+        existingClientName: null,
+      },
+      prefixNotice,
+    })
+  }
+
+  /**
+   * Solicita al cliente escribir su nombre completo con botones de escape para nunca dejarlo atrapado.
+   */
+  private static async promptClientNameInput(params: {
+    integrationBusinessId: string
+    targetBranch: {
+      id: string
+      name: string
+      slug: string
+      address?: string | null
+    }
+    customerPhone: string
+    convId: string
+    serviceIds: string[]
+    chosenDate: string
+    chosenSlot: { timeStr: string; barberId: string; displayTime: string }
+    currentMeta: ConversationSessionMeta
+    prefixNotice?: string
+  }) {
+    const {
+      integrationBusinessId,
+      targetBranch,
+      customerPhone,
+      convId,
+      serviceIds,
+      chosenDate,
+      chosenSlot,
+      currentMeta,
+      prefixNotice,
+    } = params
+
+    await prisma.whatsAppConversation.update({
+      where: { id: convId },
+      data: {
+        state: 'CONFIRMING_BOOKING',
+        selectedServiceId: serviceIds[0],
+        selectedBarberId: chosenSlot.barberId,
+        selectedDate: chosenDate,
+        selectedTime: chosenSlot.timeStr,
+        metadata: {
+          ...currentMeta,
+          clientNameStep: 'ENTERING',
+          selectedBranchId: targetBranch.id,
+          branchName: targetBranch.name,
+          selectedServiceIds: serviceIds,
+          confirmedSlot: chosenSlot,
+          clientNameConfirmed: false,
+        } as Prisma.InputJsonValue,
+      },
+    })
+
+    const baseBody = `🙋 *¿A qué nombre registramos tu reserva?*\n\nEscribe tu *nombre completo* (ej. *Carlos Mendoza*) para incluirlo en tu cita y comprobante en *${targetBranch.name}*.\n\n_No necesitas crear una cuenta; solo te pedimos tu nombre._`
+    const bodyText = prefixNotice ? `${prefixNotice}\n\n${baseBody}` : baseBody
+
+    const spec: WhatsAppInteractiveMessageSpec = {
+      type: 'button',
+      headerText: 'Nombre del cliente',
+      bodyText,
+      footerText: 'Responde escribiendo tu nombre completo',
+      buttons: [
+        { id: 'NAV_BACK_TIME', title: '⬅️ Cambiar hora' },
+        { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+      ],
+    }
+
+    await this.sendInteractive(integrationBusinessId, customerPhone, spec, 'CLIENT_NAME_PROMPT')
+    return { handled: true, replyText: bodyText, interactiveSent: spec }
+  }
+
+  /**
    * Renderiza el Resumen de Reserva con Botones Nativos de Confirmación, Modificación y Cancelación
    */
   private static async renderBookingSummary(params: {
@@ -3068,10 +3615,14 @@ export class WhatsAppConversationEngine {
 
     const webUrl = buildBookingWebUrl(targetBranch.slug)
     const headerTitle = isReschedule ? 'Confirmar reprogramación' : 'Resumen de tu reserva'
+    const clientLine =
+      !isReschedule && currentMeta.confirmedClientName
+        ? `\n🙋 *Cliente:* ${currentMeta.confirmedClientName}`
+        : ''
 
     const summaryCore = `📋 *${isReschedule ? 'Resumen de Reprogramación' : 'Resumen de tu Reserva'}*
 ───────────────────
-💈 *Barbería:* ${targetBranch.name}${targetBranch.address ? `\n📍 *Dirección:* ${targetBranch.address}` : ''}
+💈 *Barbería:* ${targetBranch.name}${targetBranch.address ? `\n📍 *Dirección:* ${targetBranch.address}` : ''}${clientLine}
 ✂️ *Servicios:* ${serviceNames} (${totalDuration} min)
 👤 *Barbero:* ${barber?.name || 'Asignado automáticamente'}
 📅 *Fecha:* ${longLabel}
@@ -3092,6 +3643,7 @@ export class WhatsAppConversationEngine {
         selectedDate: chosenDate,
         metadata: {
           ...currentMeta,
+          clientNameStep: null,
           selectedBranchId: targetBranch.id,
           branchName: targetBranch.name,
           selectedServiceIds: serviceIds,
@@ -3150,7 +3702,7 @@ export class WhatsAppConversationEngine {
         service: true,
         barber: true,
         payment: true,
-        business: { select: { id: true, name: true, slug: true, address: true } },
+        business: { select: { id: true, name: true, slug: true, address: true, timezone: true } },
       },
       orderBy: { date: 'asc' },
     })
@@ -3189,7 +3741,10 @@ export class WhatsAppConversationEngine {
     const apptRows: WhatsAppInteractiveListRow[] = slice.map((appt, idx) => {
       const num = String(idx + 1)
       apptMap[num] = appt.id
-      const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(new Date(appt.date))
+      const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(
+        new Date(appt.date),
+        appt.business?.timezone
+      )
       const fin = resolveAppointmentFinancials(appt)
       return {
         id: `APPT_SEL:${appt.id}`,
@@ -3272,7 +3827,7 @@ export class WhatsAppConversationEngine {
         service: true,
         barber: true,
         payment: true,
-        business: { select: { id: true, name: true, slug: true, address: true } },
+        business: { select: { id: true, name: true, slug: true, address: true, timezone: true } },
       },
     })
 
@@ -3289,9 +3844,20 @@ export class WhatsAppConversationEngine {
       return { handled: true, replyText: spec.bodyText, interactiveSent: spec }
     }
 
-    const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(new Date(appt.date))
+    const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(
+      new Date(appt.date),
+      appt.business?.timezone
+    )
     const fin = resolveAppointmentFinancials(appt)
-    const webUrl = buildBookingWebUrl(appt.business.slug || fallbackSlug, appt.reservationCode)
+    const tokenVersion = Number(fin.meta.managementTokenVersion || 1)
+    const webUrl = buildSecureBookingManagementUrl({
+      slug: appt.business.slug || fallbackSlug,
+      appointmentId: appt.id,
+      businessId: appt.businessId,
+      reservationCode: appt.reservationCode,
+      appointmentDate: new Date(appt.date),
+      tokenVersion,
+    })
 
     const depositNotice =
       fin.depositRequired > 0
@@ -3302,14 +3868,18 @@ export class WhatsAppConversationEngine {
           : `\n💳 *Anticipo pendiente:* $${fin.depositRequired.toLocaleString('es-CO')} COP`
         : ''
 
+    const attendanceNotice = appt.clientConfirmedAttendance
+      ? '\n✅ *Asistencia:* Confirmada'
+      : ''
+
     const detailCore = `📋 *Detalle de tu Cita*
 ───────────────────
 💈 *Sede:* ${appt.business.name}${appt.business.address ? ` (${appt.business.address})` : ''}
-✂️ *Servicios:* ${fin.serviceNamesJoined || appt.service.name}
+✂️ *Servicios:* ${fin.serviceNamesJoined || appt.service.name} (${fin.totalDuration} min)
 👤 *Barbero:* ${appt.barber.name}
 📅 *Fecha:* ${formattedDate}
 ⏰ *Hora:* ${formattedTime}
-💰 *Total:* $${fin.totalPrice.toLocaleString('es-CO')} COP${depositNotice}
+💰 *Total:* $${fin.totalPrice.toLocaleString('es-CO')} COP${depositNotice}${attendanceNotice}
 🔖 *Código:* ${appt.reservationCode}
 ───────────────────
 🔗 *Gestionar en web:* ${webUrl}`
