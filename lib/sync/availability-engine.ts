@@ -13,10 +13,11 @@ import {
   serializeAppointmentNotesWithMeta,
 } from '../booking/booking-metadata'
 import {
-  createBogotaDate,
+  createZonedDate,
   DEFAULT_BUSINESS_TIMEZONE,
-  getBogotaDayBounds,
+  getBusinessDayBounds,
   getZonedDateParts,
+  resolveBusinessTimeZone,
 } from '../timezone'
 import { canUsePublicBooking } from '../commercial-permissions'
 
@@ -135,16 +136,30 @@ const WEEKDAY_NAMES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Vi
 const SHORT_WEEKDAYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
 const SHORT_MONTH_NAMES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
 
-export function formatDisplayDateInSpanish(dateStr: string, nowRef: Date = new Date()): {
+export function formatDisplayDateInSpanish(
+  dateStr: string,
+  nowRef: Date = new Date(),
+  timeZone: string = DEFAULT_BUSINESS_TIMEZONE
+): {
   displayDate: string
   shortTitle: string
 } {
-  const bounds = getBogotaDayBounds(dateStr)
+  const effectiveTz = resolveBusinessTimeZone(timeZone)
+  const bounds = getBusinessDayBounds(dateStr, effectiveTz)
   if (!bounds) return { displayDate: dateStr, shortTitle: dateStr }
 
-  const todayParts = getZonedDateParts(nowRef, DEFAULT_BUSINESS_TIMEZONE)
-  const tomorrowInstant = createBogotaDate(todayParts.year, todayParts.month, todayParts.day + 1, 12, 0, 0)
-  const tomorrowParts = getZonedDateParts(tomorrowInstant, DEFAULT_BUSINESS_TIMEZONE)
+  const todayParts = getZonedDateParts(nowRef, effectiveTz)
+  const tomorrowInstant = createZonedDate(
+    todayParts.year,
+    todayParts.month,
+    todayParts.day + 1,
+    12,
+    0,
+    0,
+    0,
+    effectiveTz
+  )
+  const tomorrowParts = getZonedDateParts(tomorrowInstant, effectiveTz)
 
   let prefix = ''
   if (dateStr === todayParts.dateStr) prefix = 'Hoy - '
@@ -166,16 +181,31 @@ export function formatDisplayDateInSpanish(dateStr: string, nowRef: Date = new D
 }
 
 /**
- * Genera los próximos `daysAhead` días en hora exacta de Colombia (`America/Bogota`).
+ * Genera los próximos `daysAhead` días en la zona horaria real del negocio.
  */
-export function getNextDates(daysAhead = 7, startOffsetDays = 0, nowRef: Date = new Date()) {
+export function getNextDates(
+  daysAhead = 7,
+  startOffsetDays = 0,
+  nowRef: Date = new Date(),
+  timeZone: string = DEFAULT_BUSINESS_TIMEZONE
+) {
+  const effectiveTz = resolveBusinessTimeZone(timeZone)
   const dates: Array<{ dateStr: string; displayDate: string; shortTitle: string; dayOfWeek: number }> = []
-  const todayParts = getZonedDateParts(nowRef, DEFAULT_BUSINESS_TIMEZONE)
+  const todayParts = getZonedDateParts(nowRef, effectiveTz)
 
   for (let i = startOffsetDays; i < startOffsetDays + daysAhead; i++) {
-    const targetNoon = createBogotaDate(todayParts.year, todayParts.month, todayParts.day + i, 12, 0, 0)
-    const p = getZonedDateParts(targetNoon, DEFAULT_BUSINESS_TIMEZONE)
-    const { displayDate, shortTitle } = formatDisplayDateInSpanish(p.dateStr, nowRef)
+    const targetNoon = createZonedDate(
+      todayParts.year,
+      todayParts.month,
+      todayParts.day + i,
+      12,
+      0,
+      0,
+      0,
+      effectiveTz
+    )
+    const p = getZonedDateParts(targetNoon, effectiveTz)
+    const { displayDate, shortTitle } = formatDisplayDateInSpanish(p.dateStr, nowRef, effectiveTz)
     dates.push({
       dateStr: p.dateStr,
       displayDate,
@@ -315,7 +345,31 @@ export async function diagnoseSlotAvailability(
   try {
     await expireStaleHoldsForBusiness(businessId)
 
-    const bounds = getBogotaDayBounds(dateStr)
+    const [business, service] = await Promise.all([
+      prisma.business.findUnique({
+        where: { id: businessId },
+        include: {
+          page: { select: { businessHours: true } },
+        },
+      }),
+      prisma.service.findUnique({ where: { id: serviceId } }),
+    ])
+
+    if (!business || ['SUSPENDED', 'CANCELLED'].includes(business.status)) {
+      return {
+        code: 'BUSINESS_CLOSED',
+        isConfigurationIssue: true,
+        clientMessage: 'En este momento la agenda en línea no se encuentra disponible. Comunícate directamente con nosotros.',
+        ownerMessage: 'El negocio o sede se encuentra suspendido o inactivo.',
+        ownerActionUrl: '/subscription',
+        ownerActionLabel: 'Revisar estado de cuenta',
+        slots: [],
+        webSlots: [],
+      }
+    }
+
+    const businessTz = resolveBusinessTimeZone(business.timezone)
+    const bounds = getBusinessDayBounds(dateStr, businessTz)
     if (!bounds) {
       return {
         code: 'DATE_OUT_OF_RANGE',
@@ -328,15 +382,17 @@ export async function diagnoseSlotAvailability(
     }
 
     const now = new Date()
-    const todayParts = getZonedDateParts(now, DEFAULT_BUSINESS_TIMEZONE)
-    const todayStart = createBogotaDate(todayParts.year, todayParts.month, todayParts.day, 0, 0, 0)
-    const maxAllowedDate = createBogotaDate(
+    const todayParts = getZonedDateParts(now, businessTz)
+    const todayStart = createZonedDate(todayParts.year, todayParts.month, todayParts.day, 0, 0, 0, 0, businessTz)
+    const maxAllowedDate = createZonedDate(
       todayParts.year,
       todayParts.month,
       todayParts.day + MAX_BOOKING_DAYS_AHEAD,
       23,
       59,
-      59
+      59,
+      999,
+      businessTz
     )
 
     if (bounds.endOfDay.getTime() < todayStart.getTime()) {
@@ -356,29 +412,6 @@ export async function diagnoseSlotAvailability(
         isConfigurationIssue: false,
         clientMessage: `Por el momento solo habilitamos reservas con hasta ${MAX_BOOKING_DAYS_AHEAD} días de anticipación.`,
         ownerMessage: `La fecha ${dateStr} supera la ventana máxima permitida de ${MAX_BOOKING_DAYS_AHEAD} días.`,
-        slots: [],
-        webSlots: [],
-      }
-    }
-
-    const [business, service] = await Promise.all([
-      prisma.business.findUnique({
-        where: { id: businessId },
-        include: {
-          page: { select: { businessHours: true } },
-        },
-      }),
-      prisma.service.findUnique({ where: { id: serviceId } }),
-    ])
-
-    if (!business || ['SUSPENDED', 'CANCELLED'].includes(business.status)) {
-      return {
-        code: 'BUSINESS_CLOSED',
-        isConfigurationIssue: true,
-        clientMessage: 'En este momento la agenda en línea no se encuentra disponible. Comunícate directamente con nosotros.',
-        ownerMessage: 'El negocio o sede se encuentra suspendido o inactivo.',
-        ownerActionUrl: '/subscription',
-        ownerActionLabel: 'Revisar estado de cuenta',
         slots: [],
         webSlots: [],
       }
@@ -606,8 +639,8 @@ export async function diagnoseSlotAvailability(
 
       const [startH, startM] = effectiveShift.startTime.split(':').map(Number)
       const [endH, endM] = effectiveShift.endTime.split(':').map(Number)
-      const shiftStart = createBogotaDate(bounds.year, bounds.month, bounds.day, startH, startM, 0)
-      const shiftEnd = createBogotaDate(bounds.year, bounds.month, bounds.day, endH, endM, 0)
+      const shiftStart = createZonedDate(bounds.year, bounds.month, bounds.day, startH, startM, 0, 0, businessTz)
+      const shiftEnd = createZonedDate(bounds.year, bounds.month, bounds.day, endH, endM, 0, 0, businessTz)
 
       // Si la jornada completa es más corta que la duración acumulada de los servicios
       if (shiftEnd.getTime() - shiftStart.getTime() < serviceDurationMs) {
@@ -623,7 +656,8 @@ export async function diagnoseSlotAvailability(
         const checkEnd = fitsRequestedDuration
           ? new Date(cursor.getTime() + serviceDurationMs)
           : new Date(cursor.getTime() + minUnitMs)
-        const timeStr = `${pad(getZonedDateParts(cursor).hour)}:${pad(getZonedDateParts(cursor).minute)}`
+        const cursorParts = getZonedDateParts(cursor, businessTz)
+        const timeStr = `${pad(cursorParts.hour)}:${pad(cursorParts.minute)}`
 
         let freeForWindow = cursor.getTime() >= now.getTime()
 
@@ -631,8 +665,8 @@ export async function diagnoseSlotAvailability(
           for (const block of barber.blocks) {
             const [bH, bM] = block.startTime.split(':').map(Number)
             const [eH, eM] = block.endTime.split(':').map(Number)
-            const blockStart = createBogotaDate(bounds.year, bounds.month, bounds.day, bH, bM, 0)
-            const blockEnd = createBogotaDate(bounds.year, bounds.month, bounds.day, eH, eM, 0)
+            const blockStart = createZonedDate(bounds.year, bounds.month, bounds.day, bH, bM, 0, 0, businessTz)
+            const blockEnd = createZonedDate(bounds.year, bounds.month, bounds.day, eH, eM, 0, 0, businessTz)
             if (cursor < blockEnd && checkEnd > blockStart) {
               freeForWindow = false
               break
@@ -671,8 +705,8 @@ export async function diagnoseSlotAvailability(
             const blockedByPause = barber.blocks.some((block) => {
               const [bH, bM] = block.startTime.split(':').map(Number)
               const [eH, eM] = block.endTime.split(':').map(Number)
-              const blockStart = createBogotaDate(bounds.year, bounds.month, bounds.day, bH, bM, 0)
-              const blockEnd = createBogotaDate(bounds.year, bounds.month, bounds.day, eH, eM, 0)
+              const blockStart = createZonedDate(bounds.year, bounds.month, bounds.day, bH, bM, 0, 0, businessTz)
+              const blockEnd = createZonedDate(bounds.year, bounds.month, bounds.day, eH, eM, 0, 0, businessTz)
               return cursor < blockEnd && shortEnd > blockStart
             })
             const blockedByAppt = barber.appointments.some((appt) => {
@@ -791,7 +825,13 @@ export async function findNextAvailableDates(params: {
     excludeDateStr,
   } = params
 
-  const candidateDays = getNextDates(maxLookaheadDays, startOffsetDays)
+  const biz = await prisma.business.findUnique({
+    where: { id: businessId },
+    select: { timezone: true },
+  })
+  const businessTz = resolveBusinessTimeZone(biz?.timezone)
+
+  const candidateDays = getNextDates(maxLookaheadDays, startOffsetDays, new Date(), businessTz)
   const found: NextAvailableDateSuggestion[] = []
   let lastDiagnostic: AvailabilityDiagnosticResult | null = null
 

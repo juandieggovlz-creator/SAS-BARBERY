@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { resolveAppointmentFinancials } from '@/lib/booking/booking-metadata'
+import { createZonedDate, getZonedDateParts, resolveBusinessTimeZone } from '@/lib/timezone'
 
 const ALLOWED_ROLES = ['OWNER', 'BRANCH_ADMIN', 'SUPER_ADMIN', 'ROOT_PLATFORM_OWNER']
 
@@ -72,40 +73,38 @@ export async function GET(request: Request) {
   const fromStr = searchParams.get('from')
   const toStr = searchParams.get('to')
 
-  // ── Fechas de referencia ajustadas a zona horaria de Colombia (America/Bogota, UTC-5) ──
-  const now = new Date()
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Bogota',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
+  // ── Fechas de referencia ajustadas a la zona horaria real de la barbería ──
+  const businessRecord = await prisma.business.findUnique({
+    where: { id: businessId },
+    select: { timezone: true },
   })
-  const [yStr, mStr, dStr] = formatter.format(now).split('-')
-  const y = Number(yStr)
-  const m = Number(mStr) - 1
-  const d = Number(dStr)
+  const businessTz = resolveBusinessTimeZone(businessRecord?.timezone)
+  const now = new Date()
+  const nowParts = getZonedDateParts(now, businessTz)
+  const y = nowParts.year
+  const m = nowParts.month // 1-12
+  const d = nowParts.day
 
-  // Rango principal (por defecto mes actual en Colombia)
+  // Rango principal (por defecto mes actual en la zona horaria del negocio)
   const startDate = fromStr
     ? new Date(fromStr)
-    : new Date(Date.UTC(y, m, 1, 5, 0, 0, 0))
+    : createZonedDate(y, m, 1, 0, 0, 0, 0, businessTz)
   const endDate = toStr
     ? new Date(toStr)
-    : new Date(Date.UTC(y, m + 1, 1, 4, 59, 59, 999))
+    : new Date(createZonedDate(y, m + 1, 1, 0, 0, 0, 0, businessTz).getTime() - 1)
 
-  // Hoy en Colombia (00:00:00 a 23:59:59.999 Colombia = 05:00:00 UTC a 04:59:59.999 UTC)
-  const todayStart = new Date(Date.UTC(y, m, d, 5, 0, 0, 0))
-  const todayEnd = new Date(Date.UTC(y, m, d + 1, 4, 59, 59, 999))
+  // Hoy en la zona horaria del negocio
+  const todayStart = createZonedDate(y, m, d, 0, 0, 0, 0, businessTz)
+  const todayEnd = createZonedDate(y, m, d, 23, 59, 59, 999, businessTz)
 
-  // Esta semana en Colombia (Domingo a Sábado)
-  const todayMidnightUTC = new Date(Date.UTC(y, m, d, 0, 0, 0))
-  const sundayOffset = todayMidnightUTC.getUTCDay()
-  const weekStart = new Date(Date.UTC(y, m, d - sundayOffset, 5, 0, 0, 0))
-  const weekEnd = new Date(Date.UTC(y, m, d - sundayOffset + 7, 4, 59, 59, 999))
+  // Esta semana en la zona horaria del negocio (Domingo a Sábado)
+  const sundayOffset = nowParts.dayOfWeek
+  const weekStart = createZonedDate(y, m, d - sundayOffset, 0, 0, 0, 0, businessTz)
+  const weekEnd = new Date(createZonedDate(y, m, d - sundayOffset + 7, 0, 0, 0, 0, businessTz).getTime() - 1)
 
-  // Este mes en Colombia
-  const monthStart = new Date(Date.UTC(y, m, 1, 5, 0, 0, 0))
-  const monthEnd = new Date(Date.UTC(y, m + 1, 1, 4, 59, 59, 999))
+  // Este mes en la zona horaria del negocio
+  const monthStart = createZonedDate(y, m, 1, 0, 0, 0, 0, businessTz)
+  const monthEnd = new Date(createZonedDate(y, m + 1, 1, 0, 0, 0, 0, businessTz).getTime() - 1)
 
   try {
     // ── 1. Pagos cobrados en el rango (por fecha real de cobro paidAt / createdAt, incluyendo anticipos PARTIAL y reembolsos REFUNDED) ──

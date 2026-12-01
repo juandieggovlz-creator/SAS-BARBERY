@@ -1,9 +1,11 @@
 /**
- * BarberOS — Utilidades de Zona Horaria Operativa y Multi-Tenant
+ * BarberOS — Utilidades de Zona Horaria Operativa Multi-Tenant (IANA + DST-safe)
  * Soporta dinámicamente cualquier zona horaria de IANA (ej. 'America/Bogota', 'America/Mexico_City',
- * 'Europe/Madrid', 'America/New_York', etc.), con fallback seguro a 'America/Bogota'.
- * Garantiza que en servidores cloud en UTC (Vercel) y en entornos locales los turnos,
- * límites de día y fechas se calculen en la hora real de la barbería.
+ * 'Europe/Madrid', 'America/New_York', 'America/Santiago', etc.), con fallback seguro a 'America/Bogota'.
+ *
+ * Todos los cálculos de offset usan exclusivamente `Intl.DateTimeFormat(...).formatToParts` y `Date.UTC`,
+ * siendo 100% independientes de la zona horaria del servidor (Vercel UTC o Windows local) y exactos
+ * durante transiciones de horario de verano (DST spring-forward y fall-back).
  */
 
 export const DEFAULT_BUSINESS_TIMEZONE = 'America/Bogota'
@@ -39,8 +41,10 @@ const WEEKDAY_MAP: Record<string, number> = {
  */
 export function isValidTimeZone(tz: string | null | undefined): boolean {
   if (!tz || typeof tz !== 'string') return false
+  const trimmed = tz.trim()
+  if (!trimmed || !trimmed.includes('/') && trimmed !== 'UTC') return false
   try {
-    Intl.DateTimeFormat(undefined, { timeZone: tz })
+    Intl.DateTimeFormat(undefined, { timeZone: trimmed })
     return true
   } catch {
     return false
@@ -52,7 +56,7 @@ export function isValidTimeZone(tz: string | null | undefined): boolean {
  */
 export function resolveBusinessTimeZone(tzCandidate?: string | null): string {
   if (tzCandidate && isValidTimeZone(tzCandidate)) {
-    return tzCandidate
+    return tzCandidate.trim()
   }
   return DEFAULT_BUSINESS_TIMEZONE
 }
@@ -89,7 +93,7 @@ export function getZonedDateParts(
   const minute = Number(get('minute'))
   const second = Number(get('second'))
   const wdStr = get('weekday')
-  const dayOfWeek = WEEKDAY_MAP[wdStr] ?? new Date(year, month - 1, day).getDay()
+  const dayOfWeek = WEEKDAY_MAP[wdStr] ?? new Date(Date.UTC(year, month - 1, day, 12, 0, 0)).getUTCDay()
 
   return {
     year,
@@ -105,17 +109,27 @@ export function getZonedDateParts(
 }
 
 /**
- * Calcula el offset en minutos (ej. -300 para UTC-5) para una zona horaria en una fecha dada.
+ * Calcula el offset exacto en minutos (ej. -300 para UTC-5, +120 para CEST UTC+2)
+ * para una zona horaria en un instante UTC dado, sin depender jamás de la zona horaria del host OS.
  */
 export function getTimeZoneOffsetMinutes(
   timeZone: string = DEFAULT_BUSINESS_TIMEZONE,
   targetDate: Date = new Date()
 ): number {
   const effectiveTz = resolveBusinessTimeZone(timeZone)
-  // Obtenemos los componentes en UTC y en la zona destino
-  const utcDate = new Date(targetDate.toLocaleString('en-US', { timeZone: 'UTC' }))
-  const tzDate = new Date(targetDate.toLocaleString('en-US', { timeZone: effectiveTz }))
-  return Math.round((tzDate.getTime() - utcDate.getTime()) / 60000)
+  const parts = getZonedDateParts(targetDate, effectiveTz)
+  const asUtcMs = Date.UTC(
+    parts.year,
+    parts.month - 1,
+    parts.day,
+    parts.hour,
+    parts.minute,
+    parts.second,
+    0
+  )
+  // Truncamos milisegundos del targetDate para evitar redondeos espurios
+  const targetTruncMs = Math.floor(targetDate.getTime() / 1000) * 1000
+  return Math.round((asUtcMs - targetTruncMs) / 60000)
 }
 
 /**
@@ -131,7 +145,8 @@ export function formatOffsetString(offsetMinutes: number): string {
 
 /**
  * Construye un objeto `Date` (instante real UTC) a partir de una fecha y hora local del negocio.
- * Soporta cualquier zona horaria IANA de forma dinámica.
+ * Usa convergencia en dos pasos sobre `Date.UTC` + `Intl.formatToParts`, garantizando exactitud
+ * matemática incluso en días de cambio de horario de verano (DST).
  */
 export function createZonedDate(
   year: number,
@@ -144,32 +159,23 @@ export function createZonedDate(
   timeZone: string = DEFAULT_BUSINESS_TIMEZONE
 ): Date {
   const effectiveTz = resolveBusinessTimeZone(timeZone)
+  const wallAsUtcMs = Date.UTC(year, month - 1, day, hour, minute, second, ms)
 
-  // Estimación inicial usando fecha aproximada
-  const approx = new Date(Date.UTC(year, month - 1, day, hour, minute, second, ms))
-  const offsetMin = getTimeZoneOffsetMinutes(effectiveTz, approx)
-  const offsetStr = formatOffsetString(offsetMin)
+  // Paso 1: estimar offset en la fecha nominal
+  const offset1 = getTimeZoneOffsetMinutes(effectiveTz, new Date(wallAsUtcMs))
+  let candidateMs = wallAsUtcMs - offset1 * 60_000
 
-  const iso = `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(minute)}:${pad2(second)}.${ms
-    .toString()
-    .padStart(3, '0')}${offsetStr}`
-
-  const candidate = new Date(iso)
-  
-  // Re-validar si DST cambió en ese instante exacto
-  const actualOffset = getTimeZoneOffsetMinutes(effectiveTz, candidate)
-  if (actualOffset !== offsetMin) {
-    const correctedIso = `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(minute)}:${pad2(second)}.${ms
-      .toString()
-      .padStart(3, '0')}${formatOffsetString(actualOffset)}`
-    return new Date(correctedIso)
+  // Paso 2: recalcular offset en el instante candidato real (corrige transiciones DST)
+  const offset2 = getTimeZoneOffsetMinutes(effectiveTz, new Date(candidateMs))
+  if (offset2 !== offset1) {
+    candidateMs = wallAsUtcMs - offset2 * 60_000
   }
 
-  return candidate
+  return new Date(candidateMs)
 }
 
 /**
- * Alias para compatibilidad con código existente que use createBogotaDate
+ * Alias de compatibilidad para código legado que use explícitamente hora de Colombia.
  */
 export function createBogotaDate(
   year: number,
@@ -221,7 +227,7 @@ export function getBusinessDayBounds(
 }
 
 /**
- * Alias de compatibilidad
+ * Alias de compatibilidad.
  */
 export function getBogotaDayBounds(dateStr: string) {
   return getBusinessDayBounds(dateStr, DEFAULT_BUSINESS_TIMEZONE)
@@ -230,8 +236,7 @@ export function getBogotaDayBounds(dateStr: string) {
 /**
  * Normaliza fechas entrantes desde formularios web o API:
  * Si es un string ISO sin zona horaria explícita (ej. "2026-12-02T09:00:00"),
- * lo interpreta en la zona horaria del negocio (por defecto America/Bogota)
- * para evitar desfases de 5 horas en Vercel (UTC).
+ * lo interpreta en la zona horaria del negocio para evitar desfases en Vercel (UTC).
  */
 export function normalizeBookingDateInput(
   input: Date | string,
@@ -251,7 +256,7 @@ export function normalizeBookingDateInput(
   // Formato YYYY-MM-DDTHH:mm o YYYY-MM-DDTHH:mm:ss
   const matchTime = raw.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/)
   if (matchTime) {
-    const [_, y, m, d, h, min, s] = matchTime
+    const [, y, m, d, h, min, s] = matchTime
     return createZonedDate(
       Number(y),
       Number(m),
@@ -267,12 +272,13 @@ export function normalizeBookingDateInput(
   // Formato solo fecha YYYY-MM-DD
   const matchDate = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/)
   if (matchDate) {
-    const [_, y, m, d] = matchDate
+    const [, y, m, d] = matchDate
     return createZonedDate(Number(y), Number(m), Number(d), 0, 0, 0, 0, effectiveTz)
   }
 
   return new Date(raw)
 }
+
 /**
  * Formatea fecha y hora en español utilizando la zona horaria del negocio.
  */
@@ -310,4 +316,21 @@ export function formatDateTimeLocalized(
     isoDateStr: parts.dateStr,
     timeStr: parts.timeStr,
   }
+}
+
+/**
+ * Retorna la etiqueta amigable de negocio/sede evitando repeticiones redundantes
+ * (ej. nunca devuelve "barberia tutumita (Sede barberia tutumita)").
+ */
+export function formatBusinessLocationLabel(
+  businessName: string,
+  companyOrParentName?: string | null
+): string {
+  const cleanBranch = (businessName || '').trim()
+  const cleanParent = (companyOrParentName || '').trim()
+  if (!cleanParent) return cleanBranch || 'Barbería'
+  if (cleanParent.toLowerCase() === cleanBranch.toLowerCase()) {
+    return cleanBranch
+  }
+  return `${cleanParent} · ${cleanBranch}`
 }

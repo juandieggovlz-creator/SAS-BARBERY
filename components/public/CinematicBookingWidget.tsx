@@ -47,6 +47,18 @@ export interface CinematicBookingWidgetProps {
   selectedSlot: string | null
   availableSlots: { time: string; available?: boolean }[]
   loadingSlots: boolean
+  bookingReadiness?: {
+    ready: boolean
+    code: string
+    clientMessage: string
+    nextAvailableDate?: { dateStr: string; displayDate: string; shortTitle: string; firstSlotTime: string } | null
+  } | null
+  slotDiagnostic?: {
+    code: string
+    isConfigurationIssue: boolean
+    clientMessage: string
+    nextAvailableDate?: { dateStr: string; displayDate: string; shortTitle: string; firstSlotTime: string } | null
+  } | null
   bookingStep: 1 | 2 | 3 | 4 | 5
   bookingError: string | null
   bookingSuccess: any | null
@@ -141,6 +153,8 @@ export function CinematicBookingWidget({
   selectedSlot,
   availableSlots,
   loadingSlots,
+  bookingReadiness,
+  slotDiagnostic,
   bookingStep,
   bookingError,
   bookingSuccess,
@@ -882,6 +896,60 @@ export function CinematicBookingWidget({
     )
   }
 
+  if (bookingReadiness && !bookingReadiness.ready) {
+    return (
+      <div className="max-w-3xl mx-auto">
+        <div
+          className="p-8 sm:p-10 rounded-[32px] border text-center space-y-5 shadow-xl"
+          style={{
+            backgroundColor: colors.surfaceCard,
+            borderColor: colors.border,
+          }}
+        >
+          <div
+            className="w-14 h-14 rounded-2xl flex items-center justify-center mx-auto border"
+            style={{
+              backgroundColor: `${colors.accent}18`,
+              borderColor: `${colors.accent}40`,
+              color: colors.accent,
+            }}
+          >
+            <AlertCircle className="w-7 h-7" />
+          </div>
+          <div className="space-y-2">
+            <span
+              className="text-[11px] font-black uppercase tracking-[0.2em] block"
+              style={{ color: colors.accent }}
+            >
+              Agenda en actualización
+            </span>
+            <h3
+              className="text-xl sm:text-2xl font-black tracking-tight"
+              style={{ fontFamily: headingFont }}
+            >
+              Reservas en línea temporalmente pausadas en {businessName}
+            </h3>
+            <p className="text-sm opacity-75 max-w-md mx-auto leading-relaxed">
+              {bookingReadiness.clientMessage}
+            </p>
+          </div>
+          {whatsappUrl && (
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2 min-h-[46px] px-6 py-3 rounded-full font-black text-xs uppercase tracking-wider shadow-lg transition-transform hover:scale-[1.02]"
+              style={{ backgroundColor: colors.accent, color: accentBtnText }}
+            >
+              <Phone className="w-4 h-4" />
+              <span>Escribir por WhatsApp</span>
+            </a>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="max-w-6xl mx-auto">
       {/* ── 1. BARRA SUPERIOR DE PASOS (ARQUITECTÓNICA Y ACCESIBLE) ── */}
@@ -1400,19 +1468,34 @@ export function CinematicBookingWidget({
                   >
                     <Clock className="w-10 h-10 mx-auto opacity-30 mb-2" />
                     <h4 className="font-bold text-sm mb-1">
-                      Sin turnos disponibles para esta fecha
+                      {slotDiagnostic?.isConfigurationIssue
+                        ? 'Agenda en configuración'
+                        : 'Sin turnos disponibles para esta fecha'}
                     </h4>
-                    <p className="text-xs opacity-60 max-w-sm mx-auto mb-4">
-                      Selecciona otro día en el calendario o prueba con otro profesional.
+                    <p className="text-xs opacity-70 max-w-sm mx-auto mb-5 leading-relaxed">
+                      {slotDiagnostic?.clientMessage ||
+                        'Selecciona otro día en el calendario o prueba con otro profesional.'}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => onSetBookingStep(3)}
-                      className="px-5 py-2.5 rounded-full text-xs font-black uppercase tracking-wider border cursor-pointer"
-                      style={{ borderColor: colors.accent, color: colors.accent }}
-                    >
-                      Cambiar fecha
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5">
+                      {slotDiagnostic?.nextAvailableDate && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectDate(slotDiagnostic.nextAvailableDate!.dateStr)}
+                          className="min-h-[44px] px-5 py-2.5 rounded-full text-xs font-black uppercase tracking-wider cursor-pointer shadow-md"
+                          style={{ backgroundColor: colors.accent, color: accentBtnText }}
+                        >
+                          Ver horarios del {slotDiagnostic.nextAvailableDate.shortTitle}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onSetBookingStep(3)}
+                        className="min-h-[44px] px-5 py-2.5 rounded-full text-xs font-black uppercase tracking-wider border cursor-pointer"
+                        style={{ borderColor: colors.accent, color: colors.accent }}
+                      >
+                        Cambiar fecha
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3 max-h-80 overflow-y-auto p-1">

@@ -28,8 +28,260 @@ export interface StandardTemplateDefinition {
 }
 
 /**
- * 4 Plantillas estándar oficiales de BarberOS para Meta WhatsApp Business API.
- * Categoría estrictamente UTILITY para optimizar la compatibilidad con las políticas de Meta y reducir costos de mensajería.
+ * Plantillas Oficiales Rediseñadas v2 (UTILITY) de BarberOS para Meta WhatsApp Business API.
+ * - Encabezados limpios, emojis moderados, saltos de línea, negritas y variables dinámicas.
+ * - Evitan repetir el nombre del negocio y de la sede cuando son idénticos.
+ * - Botón "Gestionar mi reserva" apunta al enlace seguro con token criptográfico (`/b/{{1}}`).
+ * - Se registran bajo sufijo `_v2` para NO eliminar ni interrumpir las plantillas v1 aprobadas
+ *   hasta que Meta apruebe las v2.
+ */
+export const STANDARD_TEMPLATES_V2: Record<string, StandardTemplateDefinition> = {
+  barberos_confirmacion_reserva_v2: {
+    name: 'barberos_confirmacion_reserva_v2',
+    category: 'UTILITY',
+    language: 'es',
+    label: 'Confirmación de Reserva (v2)',
+    description: 'Confirmación estructurada con detalle completo y botón al portal seguro de autogestión.',
+    components: [
+      {
+        type: 'HEADER',
+        format: 'TEXT',
+        text: '✅ Reserva confirmada',
+      },
+      {
+        type: 'BODY',
+        text: 'Hola *{{1}}*, tu cita en *{{2}}* ha sido confirmada.\n\n📅 *Fecha:* {{3}}\n⏰ *Hora:* {{4}}\n💈 *Profesional:* {{5}}\n✂️ *Servicios:* {{6}}\n💰 *Total:* {{7}}\n🔖 *Código:* {{8}}\n\nTe esperamos puntualmente. Puedes consultar, reprogramar o cancelar tu cita desde el botón inferior.',
+        example: {
+          body_text: [
+            [
+              'Carlos Mendoza',
+              'Barbería Elite',
+              'Miércoles, 2 de diciembre de 2026',
+              '9:00 a. m.',
+              'Carlos Ruiz',
+              'Corte Clásico + Barba & Toalla Caliente',
+              '$55.000 COP',
+              'WAPP-20261130-BB50A3',
+            ],
+          ],
+        },
+      },
+      {
+        type: 'FOOTER',
+        text: 'Enlace personal y seguro de autogestión',
+      },
+      {
+        type: 'BUTTONS',
+        buttons: [
+          {
+            type: 'URL',
+            text: 'Gestionar mi reserva',
+            url: 'https://sas-barbery.vercel.app/b/{{1}}',
+            example: ['barberia-elite?reserva=WAPP-20261130-BB50A3&token=example_token'],
+          },
+        ],
+      },
+    ],
+  },
+
+  barberos_recordatorio_cita_v2: {
+    name: 'barberos_recordatorio_cita_v2',
+    category: 'UTILITY',
+    language: 'es',
+    label: 'Recordatorio de Cita (v2)',
+    description: 'Recordatorio previo estructurado con botones interactivos y acceso al portal seguro.',
+    components: [
+      {
+        type: 'HEADER',
+        format: 'TEXT',
+        text: '🔔 Recordatorio de tu cita',
+      },
+      {
+        type: 'BODY',
+        text: 'Hola *{{1}}*, te recordamos tu próxima cita en *{{2}}*.\n\n📅 *Fecha:* {{3}}\n⏰ *Hora:* {{4}}\n💈 *Profesional:* {{5}}\n✂️ *Servicios:* {{6}}\n🔖 *Código:* {{7}}\n\nConfirma tu asistencia o gestiona tu cita usando los botones inferiores:',
+        example: {
+          body_text: [
+            [
+              'Carlos Mendoza',
+              'Barbería Elite',
+              'Miércoles, 2 de diciembre de 2026',
+              '9:00 a. m.',
+              'Carlos Ruiz',
+              'Corte Clásico + Barba',
+              'WAPP-20261130-BB50A3',
+            ],
+          ],
+        },
+      },
+      {
+        type: 'FOOTER',
+        text: 'Te esperamos puntualmente',
+      },
+      {
+        type: 'BUTTONS',
+        buttons: [
+          {
+            type: 'QUICK_REPLY',
+            text: 'Sí, asistiré',
+          },
+          {
+            type: 'QUICK_REPLY',
+            text: 'Reprogramar cita',
+          },
+          {
+            type: 'QUICK_REPLY',
+            text: 'Cancelar cita',
+          },
+          {
+            type: 'URL',
+            text: 'Gestionar mi reserva',
+            url: 'https://sas-barbery.vercel.app/b/{{1}}',
+            example: ['barberia-elite?reserva=WAPP-20261130-BB50A3&token=example_token'],
+          },
+        ],
+      },
+    ],
+  },
+
+  barberos_reprogramacion_cita_v2: {
+    name: 'barberos_reprogramacion_cita_v2',
+    category: 'UTILITY',
+    language: 'es',
+    label: 'Reprogramación de Cita (v2)',
+    description: 'Aviso estructurado con el nuevo horario confirmado y botón de autogestión.',
+    components: [
+      {
+        type: 'HEADER',
+        format: 'TEXT',
+        text: '🔄 Cita reprogramada',
+      },
+      {
+        type: 'BODY',
+        text: 'Hola *{{1}}*, tu cita en *{{2}}* fue reprogramada con éxito.\n\n📅 *Nueva fecha:* {{3}}\n⏰ *Nueva hora:* {{4}}\n💈 *Profesional:* {{5}}\n✂️ *Servicios:* {{6}}\n🔖 *Código:* {{7}}\n\nTe esperamos en tu nuevo horario. Puedes gestionar tu reserva desde el botón inferior.',
+        example: {
+          body_text: [
+            [
+              'Carlos Mendoza',
+              'Barbería Elite',
+              'Jueves, 3 de diciembre de 2026',
+              '11:00 a. m.',
+              'Carlos Ruiz',
+              'Corte Clásico + Barba',
+              'WAPP-20261130-BB50A3',
+            ],
+          ],
+        },
+      },
+      {
+        type: 'FOOTER',
+        text: 'Horario actualizado en tiempo real',
+      },
+      {
+        type: 'BUTTONS',
+        buttons: [
+          {
+            type: 'URL',
+            text: 'Gestionar mi reserva',
+            url: 'https://sas-barbery.vercel.app/b/{{1}}',
+            example: ['barberia-elite?reserva=WAPP-20261130-BB50A3&token=example_token'],
+          },
+        ],
+      },
+    ],
+  },
+
+  barberos_cancelacion_cita_v2: {
+    name: 'barberos_cancelacion_cita_v2',
+    category: 'UTILITY',
+    language: 'es',
+    label: 'Cancelación de Cita (v2)',
+    description: 'Confirmación clara de cancelación con opción para agendar una nueva visita.',
+    components: [
+      {
+        type: 'HEADER',
+        format: 'TEXT',
+        text: '❌ Cita cancelada',
+      },
+      {
+        type: 'BODY',
+        text: 'Hola *{{1}}*, te confirmamos que tu cita en *{{2}}* ha sido cancelada.\n\n📅 *Fecha original:* {{3}}\n⏰ *Hora original:* {{4}}\n🔖 *Código:* {{5}}\n\nCuando desees programar una nueva visita, puedes reservar directamente desde el botón inferior.',
+        example: {
+          body_text: [
+            [
+              'Carlos Mendoza',
+              'Barbería Elite',
+              'Miércoles, 2 de diciembre de 2026',
+              '9:00 a. m.',
+              'WAPP-20261130-BB50A3',
+            ],
+          ],
+        },
+      },
+      {
+        type: 'FOOTER',
+        text: 'Gracias por avisarnos',
+      },
+      {
+        type: 'BUTTONS',
+        buttons: [
+          {
+            type: 'URL',
+            text: 'Agendar nueva cita',
+            url: 'https://sas-barbery.vercel.app/b/{{1}}',
+            example: ['barberia-elite'],
+          },
+        ],
+      },
+    ],
+  },
+}
+
+export type MetaTemplateEventType = 'confirmation' | 'reminder' | 'reschedule' | 'cancellation'
+
+export const TEMPLATE_VERSION_MAP: Record<
+  MetaTemplateEventType,
+  { v2: string; v1: string }
+> = {
+  confirmation: {
+    v2: 'barberos_confirmacion_reserva_v2',
+    v1: 'barberos_confirmacion_reserva',
+  },
+  reminder: {
+    v2: 'barberos_recordatorio_cita_v2',
+    v1: 'barberos_recordatorio_cita',
+  },
+  reschedule: {
+    v2: 'barberos_reprogramacion_cita_v2',
+    v1: 'barberos_reprogramacion_cita',
+  },
+  cancellation: {
+    v2: 'barberos_cancelacion_cita_v2',
+    v1: 'barberos_cancelacion_cita',
+  },
+}
+
+/**
+ * Resuelve de forma segura qué versión de plantilla oficial enviar:
+ * - Si la v2 está APPROVED -> usa exclusivamente v2.
+ * - Si la v2 aún está PENDING/NOT_CREATED y la v1 está APPROVED -> usa exclusivamente v1.
+ * - Nunca envía ambas simultáneamente.
+ */
+export function resolveActiveMetaTemplateVersion(
+  templatesData: Record<string, { status?: string }> | null | undefined,
+  event: MetaTemplateEventType
+): { version: 'v2' | 'v1' | 'none'; templateName: string } {
+  const pair = TEMPLATE_VERSION_MAP[event]
+  if (templatesData?.[pair.v2]?.status === 'APPROVED') {
+    return { version: 'v2', templateName: pair.v2 }
+  }
+  if (templatesData?.[pair.v1]?.status === 'APPROVED') {
+    return { version: 'v1', templateName: pair.v1 }
+  }
+  return { version: 'none', templateName: pair.v2 }
+}
+
+/**
+ * 4 Plantillas estándar legadas v1 de BarberOS (conservadas como fallback hasta aprobación de v2).
  */
 export const STANDARD_TEMPLATES: Record<string, StandardTemplateDefinition> = {
   barberos_confirmacion_reserva: {
@@ -317,12 +569,27 @@ export class MetaTemplateManager {
     const templatesStatus: MetaTemplateSyncResult['templates'] = {}
     let createdCount = 0
 
-    // 2. Revisar cada plantilla estándar obligatoria
-    for (const [key, standardDef] of Object.entries(STANDARD_TEMPLATES)) {
+    // 2. Registrar estado de las plantillas legadas v1 existentes SIN eliminarlas (fallback seguro)
+    for (const [legacyKey] of Object.entries(STANDARD_TEMPLATES)) {
+      const existingLegacy = existingTemplatesMap.get(legacyKey.toLowerCase())
+      if (existingLegacy) {
+        templatesStatus[legacyKey] = {
+          id: existingLegacy.id,
+          name: existingLegacy.name,
+          status: (existingLegacy.status as any) || 'PENDING',
+          category: existingLegacy.category,
+          language: existingLegacy.language,
+          rejectedReason: existingLegacy.rejected_reason || null,
+          lastUpdated: new Date().toISOString()
+        }
+      }
+    }
+
+    // 2b. Revisar y asegurar las 4 plantillas oficiales v2 (crear en Meta si no existen)
+    for (const [key, standardDef] of Object.entries(STANDARD_TEMPLATES_V2)) {
       const existing = existingTemplatesMap.get(key.toLowerCase())
 
       if (existing) {
-        // La plantilla ya existe en Meta
         templatesStatus[key] = {
           id: existing.id,
           name: existing.name,
@@ -333,7 +600,6 @@ export class MetaTemplateManager {
           lastUpdated: new Date().toISOString()
         }
       } else {
-        // La plantilla no existe: crearla automáticamente vía API
         const createRes = await this.createRemoteTemplate({
           wabaId: cleanWabaId,
           accessToken: cleanToken,
@@ -366,9 +632,15 @@ export class MetaTemplateManager {
 
     // 3. Persistir en la base de datos para todas las sedes que compartan este WABA
     const now = new Date()
-    const syncStatus = Object.values(templatesStatus).every(t => t.status === 'APPROVED')
+    const v2Entries = Object.keys(STANDARD_TEMPLATES_V2).map(k => templatesStatus[k]).filter(Boolean)
+    const allEventsHaveApprovedTemplate = (Object.keys(TEMPLATE_VERSION_MAP) as MetaTemplateEventType[]).every(
+      (ev) => resolveActiveMetaTemplateVersion(templatesStatus, ev).version !== 'none'
+    )
+    const syncStatus = v2Entries.every(t => t.status === 'APPROVED')
       ? 'SYNCED'
-      : Object.values(templatesStatus).some(t => t.status === 'REJECTED' || t.status === 'NOT_CREATED')
+      : allEventsHaveApprovedTemplate
+      ? 'SYNCED'
+      : v2Entries.some(t => t.status === 'REJECTED' || t.status === 'NOT_CREATED')
       ? 'ERROR'
       : 'PENDING'
 

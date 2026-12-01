@@ -15,9 +15,10 @@ import { randomBytes } from 'crypto'
 import { PaymentMethod } from '@prisma/client'
 import { parseSchedule } from '@/lib/schedule'
 import {
-  getBogotaDayBounds,
+  getBusinessDayBounds,
   getZonedDateParts,
   normalizeBookingDateInput,
+  resolveBusinessTimeZone,
 } from '@/lib/timezone'
 import {
   expireStaleHoldsForBusiness,
@@ -183,8 +184,9 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
   const totalPrice = bookedServices.reduce((sum, s) => sum + s.price, 0)
   const totalDuration = bookedServices.reduce((sum, s) => sum + s.duration, 0)
 
-  // 4. Validar fecha y hora en zona horaria operativa (America/Bogota)
-  const appointmentStart = normalizeBookingDateInput(date)
+  // 4. Validar fecha y hora en la zona horaria operativa del negocio
+  const businessTz = resolveBusinessTimeZone(business.timezone)
+  const appointmentStart = normalizeBookingDateInput(date, businessTz)
   if (isNaN(appointmentStart.getTime())) {
     throw new BookingEngineError('La fecha y hora seleccionadas no son válidas.', 400, 'INVALID_DATE')
   }
@@ -199,9 +201,9 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
   }
 
   const appointmentEnd = new Date(appointmentStart.getTime() + totalDuration * 60 * 1000)
-  const startParts = getZonedDateParts(appointmentStart)
-  const endParts = getZonedDateParts(appointmentEnd)
-  const dayBounds = getBogotaDayBounds(startParts.dateStr)!
+  const startParts = getZonedDateParts(appointmentStart, businessTz)
+  const endParts = getZonedDateParts(appointmentEnd, businessTz)
+  const dayBounds = getBusinessDayBounds(startParts.dateStr, businessTz)!
   const dayOfWeek = startParts.dayOfWeek
   const startOfDay = dayBounds.startOfDay
   const endOfDay = dayBounds.endOfDay
@@ -629,11 +631,13 @@ export async function submitDepositProof(input: SubmitDepositProofInput) {
   // verificamos si el horario sigue libre para reactivarla de forma segura.
   let nextAppointmentStatus = appointment.status
   if (appointment.status === 'CANCELLED' && meta.depositStatus === 'EXPIRED') {
+    const bizTz = resolveBusinessTimeZone(appointment.business?.timezone)
     const apptStart = new Date(appointment.date)
     const duration = getEffectiveAppointmentDuration(appointment)
     const apptEnd = new Date(apptStart.getTime() + duration * 60 * 1000)
-    const startOfDay = new Date(apptStart.getFullYear(), apptStart.getMonth(), apptStart.getDate(), 0, 0, 0)
-    const endOfDay = new Date(apptStart.getFullYear(), apptStart.getMonth(), apptStart.getDate(), 23, 59, 59)
+    const bounds = getBusinessDayBounds(getZonedDateParts(apptStart, bizTz).dateStr, bizTz)!
+    const startOfDay = bounds.startOfDay
+    const endOfDay = bounds.endOfDay
 
     const conflicting = await prisma.appointment.findMany({
       where: {
@@ -766,10 +770,12 @@ export async function verifyAppointmentDeposit(input: VerifyDepositInput) {
   if (action === 'APPROVE') {
     // Si la cita estaba cancelada/vencida por tardanza, verificar que el horario siga libre
     if (appointment.status === 'CANCELLED') {
+      const bizTz = resolveBusinessTimeZone(appointment.business?.timezone)
       const apptStart = new Date(appointment.date)
       const apptEnd = new Date(apptStart.getTime() + financials.totalDuration * 60 * 1000)
-      const startOfDay = new Date(apptStart.getFullYear(), apptStart.getMonth(), apptStart.getDate(), 0, 0, 0)
-      const endOfDay = new Date(apptStart.getFullYear(), apptStart.getMonth(), apptStart.getDate(), 23, 59, 59)
+      const bounds = getBusinessDayBounds(getZonedDateParts(apptStart, bizTz).dateStr, bizTz)!
+      const startOfDay = bounds.startOfDay
+      const endOfDay = bounds.endOfDay
 
       const conflicts = await prisma.appointment.findMany({
         where: {
@@ -892,12 +898,13 @@ export async function verifyAppointmentDeposit(input: VerifyDepositInput) {
       },
     })
 
-    // Notificar confirmación por WhatsApp de forma asíncrona
-    import('@/lib/whatsapp/whatsapp-service')
-      .then(({ WhatsAppService }) => {
-        WhatsAppService.sendAppointmentConfirmation(updated.id).catch(() => { })
-      })
-      .catch(() => { })
+    // Notificar confirmación definitiva por WhatsApp antes de finalizar la petición serverless
+    try {
+      const { WhatsAppService } = await import('@/lib/whatsapp/whatsapp-service')
+      await WhatsAppService.sendAppointmentConfirmation(updated.id)
+    } catch (waErr) {
+      console.warn('[BookingEngine] Error enviando confirmación definitiva post-anticipo:', waErr)
+    }
 
     return {
       idempotent: false,
@@ -969,6 +976,18 @@ export async function verifyAppointmentDeposit(input: VerifyDepositInput) {
       },
     })
 
+    // Notificar rechazo al cliente por WhatsApp antes de terminar la petición serverless
+    try {
+      const { WhatsAppService } = await import('@/lib/whatsapp/whatsapp-service')
+      await WhatsAppService.sendDepositRejectedNotification(
+        updated.id,
+        updatedMeta.rejectionReason || 'El comprobante no pudo ser verificado.',
+        cancelAppointmentOnReject
+      )
+    } catch (waErr) {
+      console.warn('[BookingEngine] Error notificando rechazo de anticipo por WhatsApp:', waErr)
+    }
+
     return {
       idempotent: false,
       appointment: updated,
@@ -1008,7 +1027,8 @@ export async function rescheduleCentralizedBooking(params: {
     throw new BookingEngineError('Cita no encontrada.', 404, 'NOT_FOUND')
   }
 
-  const targetDate = normalizeBookingDateInput(newDate)
+  const businessTz = resolveBusinessTimeZone(currentAppt.business?.timezone)
+  const targetDate = normalizeBookingDateInput(newDate, businessTz)
   if (isNaN(targetDate.getTime())) {
     throw new BookingEngineError('Nueva fecha inválida.', 400, 'INVALID_DATE')
   }
@@ -1073,9 +1093,9 @@ export async function rescheduleCentralizedBooking(params: {
 
   const duration = customMultiServiceDuration ?? getEffectiveAppointmentDuration(currentAppt)
   const targetEnd = new Date(targetDate.getTime() + duration * 60 * 1000)
-  const targetStartParts = getZonedDateParts(targetDate)
-  const targetEndParts = getZonedDateParts(targetEnd)
-  const targetDayBounds = getBogotaDayBounds(targetStartParts.dateStr)!
+  const targetStartParts = getZonedDateParts(targetDate, businessTz)
+  const targetEndParts = getZonedDateParts(targetEnd, businessTz)
+  const targetDayBounds = getBusinessDayBounds(targetStartParts.dateStr, businessTz)!
   const dayOfWeek = targetStartParts.dayOfWeek
   const startOfDay = targetDayBounds.startOfDay
   const endOfDay = targetDayBounds.endOfDay

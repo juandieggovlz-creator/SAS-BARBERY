@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { isValidTimeZone } from '@/lib/timezone'
 
 export async function GET() {
   const session = await getSession()
@@ -56,7 +57,14 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await request.json()
-    const { name, phone, address, mapsUrl, description, email, logo } = body
+    const { name, phone, address, mapsUrl, description, email, logo, timezone } = body
+
+    if (timezone !== undefined && !isValidTimeZone(timezone)) {
+      return NextResponse.json(
+        { error: 'La zona horaria IANA proporcionada no es válida (ej. America/Bogota, America/Mexico_City, Europe/Madrid).' },
+        { status: 400 }
+      )
+    }
 
     const updatedBusiness = await prisma.business.update({
       where: { id: session.businessId },
@@ -67,7 +75,8 @@ export async function PATCH(request: Request) {
         ...(mapsUrl !== undefined ? { mapsUrl } : {}),
         ...(description !== undefined ? { description } : {}),
         ...(email !== undefined ? { email } : {}),
-        ...(logo !== undefined ? { logo } : {})
+        ...(logo !== undefined ? { logo } : {}),
+        ...(timezone !== undefined ? { timezone: String(timezone).trim() } : {})
       }
     })
 

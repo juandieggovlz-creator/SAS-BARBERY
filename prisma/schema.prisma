@@ -17,6 +17,7 @@ model Business {
   description        String?
   logo               String?
   email              String?
+  timezone           String             @default("America/Bogota")
   status             BusinessStatus     @default(ACTIVE)
   onboardingCompleted Boolean           @default(true)
   planId             String?
@@ -778,8 +779,10 @@ model WhatsAppMessageLog {
   messageBody          String                   @db.Text
   rawPayload           Json?
   errorDetails         String?
+  idempotencyKey       String?                  @unique
   sentAt               DateTime?
   createdAt            DateTime                 @default(now())
+  updatedAt            DateTime                 @default(now()) @updatedAt
 
   business             Business                 @relation(fields: [businessId], references: [id], onDelete: Cascade)
   integration          WhatsAppIntegration?     @relation(fields: [integrationId], references: [id], onDelete: SetNull)

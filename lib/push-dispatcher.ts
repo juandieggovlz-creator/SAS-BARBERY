@@ -229,22 +229,8 @@ export async function dispatchAppointmentNotification(
       }
     }
 
-    // 5. WhatsApp Integration: La confirmación transaccional se gestiona directamente en el punto de origen
-    // (BookingEngine, conversation-engine o API públicas) con deduplicación e idempotencia.
-    // Evitamos duplicar llamadas concurrentes aquí.
-    try {
-      if (params.eventType === 'APPOINTMENT_CANCELLED') {
-        await WhatsAppService.sendAppointmentCancellation(appointment.id)
-      } else if (params.eventType === 'APPOINTMENT_RESCHEDULED') {
-        await WhatsAppService.sendAppointmentRescheduled(
-          appointment.id,
-          params.rescheduledTo || new Date(appointment.date)
-        )
-      }
-    } catch (waErr: any) {
-      console.warn('[PushDispatcher] WhatsApp auto-dispatch skipped or failed:', waErr.message)
-    }
-
+    // 5. WhatsApp se despacha desde los servicios transaccionales con idempotencia atómica
+    // en PostgreSQL (`WhatsAppMessageLog.idempotencyKey`) para evitar envíos duplicados concurrentes.
     return result
   } catch (globalErr: any) {
     result.success = false

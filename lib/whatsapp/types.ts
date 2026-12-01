@@ -5,6 +5,7 @@ export interface WhatsAppSendResult {
   success: boolean
   messageId?: string
   error?: string
+  errorCode?: number
   rawResponse?: unknown
 }
 

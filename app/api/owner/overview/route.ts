@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { evaluateBusinessBookingReadiness } from '@/lib/sync/availability-engine'
+import { createZonedDate, getZonedDateParts, resolveBusinessTimeZone } from '@/lib/timezone'
 
 export async function GET(request: Request) {
   const session = await getSession()
@@ -14,11 +16,18 @@ export async function GET(request: Request) {
   const fromStr = searchParams.get('from')
   const toStr = searchParams.get('to')
 
-  const now = new Date()
+  const businessRecord = await prisma.business.findUnique({
+    where: { id: businessId },
+    select: { timezone: true },
+  })
+  const businessTz = resolveBusinessTimeZone(businessRecord?.timezone)
 
-  // Always compute today boundaries (local midnight)
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
-  const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59)
+  const now = new Date()
+  const nowParts = getZonedDateParts(now, businessTz)
+
+  // Always compute today boundaries in business timezone
+  const todayStart = createZonedDate(nowParts.year, nowParts.month, nowParts.day, 0, 0, 0, 0, businessTz)
+  const todayEnd = createZonedDate(nowParts.year, nowParts.month, nowParts.day, 23, 59, 59, 999, businessTz)
 
   // Selected period boundaries
   const defaultFrom = todayStart
@@ -31,9 +40,11 @@ export async function GET(request: Request) {
   const prevStartDate = new Date(startDate.getTime() - durationMs)
   const prevEndDate = new Date(startDate.getTime() - 1)
 
-  // Month boundaries for clientStats
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0)
-  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59)
+  // Month boundaries for clientStats in business timezone
+  const monthStart = createZonedDate(nowParts.year, nowParts.month, 1, 0, 0, 0, 0, businessTz)
+  const monthEnd = new Date(
+    createZonedDate(nowParts.year, nowParts.month + 1, 1, 0, 0, 0, 0, businessTz).getTime() - 1
+  )
 
   // 15 and 30 days ago for "próximos a regresar"
   const fifteenDaysAgo = new Date(now.getTime() - 15 * 24 * 60 * 60 * 1000)
@@ -332,6 +343,9 @@ export async function GET(request: Request) {
       return Math.round(((curr - prev) / prev) * 100 * 10) / 10
     }
 
+    // Evaluar preparación operativa de reservas (Web + WhatsApp)
+    const bookingReadiness = await evaluateBusinessBookingReadiness(businessId)
+
     return NextResponse.json({
       // Legacy metrics (keep for backwards compat)
       metrics: {
@@ -359,7 +373,9 @@ export async function GET(request: Request) {
       barberPerformance,
       servicePerformance,
       clientStats,
-      alerts
+      alerts,
+      bookingReadiness,
+      timezone: businessTz,
     })
   } catch (error) {
     console.error("Overview API Error:", error)

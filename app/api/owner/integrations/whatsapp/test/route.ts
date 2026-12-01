@@ -71,8 +71,12 @@ export async function POST(request: Request) {
 
     // Decidir el modo: si no se especifica o está fuera de 24h, preferir PLANTILLA OFICIAL aprobada
     const templatesData = (integration.metaTemplatesData as Record<string, { status?: string }>) || {}
-    const isReminderApproved = templatesData['barberos_recordatorio_cita']?.status === 'APPROVED'
-    const isConfirmationApproved = templatesData['barberos_confirmacion_reserva']?.status === 'APPROVED'
+    const isReminderV2Approved = templatesData['barberos_recordatorio_cita_v2']?.status === 'APPROVED'
+    const isReminderV1Approved = templatesData['barberos_recordatorio_cita']?.status === 'APPROVED'
+    const isConfirmationV2Approved = templatesData['barberos_confirmacion_reserva_v2']?.status === 'APPROVED'
+    const isConfirmationV1Approved = templatesData['barberos_confirmacion_reserva']?.status === 'APPROVED'
+    const isReminderApproved = isReminderV2Approved || isReminderV1Approved
+    const isConfirmationApproved = isConfirmationV2Approved || isConfirmationV1Approved
 
     const mode = requestedMode || (isReminderApproved || isConfirmationApproved ? 'template' : 'text')
 
@@ -84,69 +88,123 @@ export async function POST(request: Request) {
       sentMode = 'TEMPLATE'
 
       if (isReminderApproved) {
-        sentBodyPreview = `[Plantilla Meta: barberos_recordatorio_cita] Recordatorio de prueba con 3 botones interactivos para ${businessName}`
+        const useV2 = isReminderV2Approved
+        const tplName = useV2 ? 'barberos_recordatorio_cita_v2' : 'barberos_recordatorio_cita'
+        sentBodyPreview = `[Plantilla Meta: ${tplName}] Recordatorio de prueba con botones interactivos para ${businessName}`
         result = await MetaCloudProvider.sendTemplateMessage({
           phoneNumberId: integration.metaPhoneNumberId,
           accessToken: decryptedAccessToken,
           to: normalizedTo,
-          templateName: 'barberos_recordatorio_cita',
+          templateName: tplName,
           languageCode: 'es',
-          components: [
-            {
-              type: 'body',
-              parameters: [
-                { type: 'text', text: 'Cliente de Prueba' },
-                { type: 'text', text: businessName },
-                { type: 'text', text: 'Sede Principal' },
-                { type: 'text', text: 'Hoy' },
-                { type: 'text', text: 'Hora actual' },
-                { type: 'text', text: 'Equipo BarberOS' },
-                { type: 'text', text: 'Prueba de Conexión' },
-                { type: 'text', text: 'TEST-001' }
+          components: useV2
+            ? [
+                {
+                  type: 'body',
+                  parameters: [
+                    { type: 'text', text: 'Cliente de Prueba' },
+                    { type: 'text', text: businessName },
+                    { type: 'text', text: 'Hoy' },
+                    { type: 'text', text: 'Hora actual' },
+                    { type: 'text', text: 'Equipo BarberOS' },
+                    { type: 'text', text: 'Prueba de Conexión' },
+                    { type: 'text', text: 'TEST-001' }
+                  ]
+                },
+                {
+                  type: 'button',
+                  sub_type: 'quick_reply',
+                  index: 0,
+                  parameters: [{ type: 'payload', payload: 'CONFIRM_TEST' }]
+                },
+                {
+                  type: 'button',
+                  sub_type: 'quick_reply',
+                  index: 1,
+                  parameters: [{ type: 'payload', payload: 'RESCHEDULE_TEST' }]
+                },
+                {
+                  type: 'button',
+                  sub_type: 'quick_reply',
+                  index: 2,
+                  parameters: [{ type: 'payload', payload: 'CANCEL_TEST' }]
+                },
+                {
+                  type: 'button',
+                  sub_type: 'url',
+                  index: 3,
+                  parameters: [{ type: 'text', text: 'reserva' }]
+                }
               ]
-            },
-            {
-              type: 'button',
-              sub_type: 'quick_reply',
-              index: 0,
-              parameters: [{ type: 'payload', payload: 'CONFIRM_TEST' }]
-            },
-            {
-              type: 'button',
-              sub_type: 'quick_reply',
-              index: 1,
-              parameters: [{ type: 'payload', payload: 'RESCHEDULE_TEST' }]
-            },
-            {
-              type: 'button',
-              sub_type: 'quick_reply',
-              index: 2,
-              parameters: [{ type: 'payload', payload: 'CANCEL_TEST' }]
-            }
-          ]
+            : [
+                {
+                  type: 'body',
+                  parameters: [
+                    { type: 'text', text: 'Cliente de Prueba' },
+                    { type: 'text', text: businessName },
+                    { type: 'text', text: 'Sede Principal' },
+                    { type: 'text', text: 'Hoy' },
+                    { type: 'text', text: 'Hora actual' },
+                    { type: 'text', text: 'Equipo BarberOS' },
+                    { type: 'text', text: 'Prueba de Conexión' },
+                    { type: 'text', text: 'TEST-001' }
+                  ]
+                },
+                {
+                  type: 'button',
+                  sub_type: 'quick_reply',
+                  index: 0,
+                  parameters: [{ type: 'payload', payload: 'CONFIRM_TEST' }]
+                },
+                {
+                  type: 'button',
+                  sub_type: 'quick_reply',
+                  index: 1,
+                  parameters: [{ type: 'payload', payload: 'RESCHEDULE_TEST' }]
+                },
+                {
+                  type: 'button',
+                  sub_type: 'quick_reply',
+                  index: 2,
+                  parameters: [{ type: 'payload', payload: 'CANCEL_TEST' }]
+                }
+              ]
         })
       } else {
-        sentBodyPreview = `[Plantilla Meta: barberos_confirmacion_reserva] Confirmación de prueba para ${businessName}`
+        const useV2 = isConfirmationV2Approved
+        const tplName = useV2 ? 'barberos_confirmacion_reserva_v2' : 'barberos_confirmacion_reserva'
+        sentBodyPreview = `[Plantilla Meta: ${tplName}] Confirmación de prueba para ${businessName}`
         result = await MetaCloudProvider.sendTemplateMessage({
           phoneNumberId: integration.metaPhoneNumberId,
           accessToken: decryptedAccessToken,
           to: normalizedTo,
-          templateName: 'barberos_confirmacion_reserva',
+          templateName: tplName,
           languageCode: 'es',
           components: [
             {
               type: 'body',
-              parameters: [
-                { type: 'text', text: 'Cliente de Prueba' },
-                { type: 'text', text: businessName },
-                { type: 'text', text: 'Sede Principal' },
-                { type: 'text', text: 'Hoy' },
-                { type: 'text', text: 'Hora actual' },
-                { type: 'text', text: 'Equipo BarberOS' },
-                { type: 'text', text: 'Prueba de Reserva' },
-                { type: 'text', text: '$0 COP' },
-                { type: 'text', text: 'TEST-001' }
-              ]
+              parameters: useV2
+                ? [
+                    { type: 'text', text: 'Cliente de Prueba' },
+                    { type: 'text', text: businessName },
+                    { type: 'text', text: 'Hoy' },
+                    { type: 'text', text: 'Hora actual' },
+                    { type: 'text', text: 'Equipo BarberOS' },
+                    { type: 'text', text: 'Prueba de Reserva' },
+                    { type: 'text', text: '$0 COP' },
+                    { type: 'text', text: 'TEST-001' }
+                  ]
+                : [
+                    { type: 'text', text: 'Cliente de Prueba' },
+                    { type: 'text', text: businessName },
+                    { type: 'text', text: 'Sede Principal' },
+                    { type: 'text', text: 'Hoy' },
+                    { type: 'text', text: 'Hora actual' },
+                    { type: 'text', text: 'Equipo BarberOS' },
+                    { type: 'text', text: 'Prueba de Reserva' },
+                    { type: 'text', text: '$0 COP' },
+                    { type: 'text', text: 'TEST-001' }
+                  ]
             },
             {
               type: 'button',

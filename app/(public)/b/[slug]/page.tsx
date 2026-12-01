@@ -147,8 +147,21 @@ export default function PublicBusinessPage() {
   const [bookingStep, setBookingStep] = useState<1 | 2 | 3 | 4 | 5>(1)
   const [selectedServices, setSelectedServices] = useState<any[]>([])
   const [selectedBarber, setSelectedBarber] = useState<any | null>(null)
-  const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toISOString().split('T')[0])
+  const [selectedDate, setSelectedDate] = useState<string>(() =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bogota',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date())
+  )
   const [availableSlots, setAvailableSlots] = useState<{ time: string; barberIds: string[] }[]>([])
+  const [slotDiagnostic, setSlotDiagnostic] = useState<{
+    code: string
+    isConfigurationIssue: boolean
+    clientMessage: string
+    nextAvailableDate?: { dateStr: string; displayDate: string; shortTitle: string; firstSlotTime: string } | null
+  } | null>(null)
   const [loadingSlots, setLoadingSlots] = useState(false)
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null)
   const [clientName, setClientName] = useState('')
@@ -389,8 +402,10 @@ export default function PublicBusinessPage() {
         const res = await fetch(url)
         const json = await res.json()
         setAvailableSlots(json.slots || [])
+        setSlotDiagnostic(json.diagnostic || null)
       } catch {
         setAvailableSlots([])
+        setSlotDiagnostic(null)
       } finally {
         setLoadingSlots(false)
       }
@@ -569,19 +584,25 @@ export default function PublicBusinessPage() {
   // Horarios Semanales Estructurados & Estado Real de Hoy (zona horaria America/Bogota)
   const effectiveSchedule = parseSchedule(pageConfig.scheduleJson || pageConfig.businessHours)
   const todayScheduleItem = effectiveSchedule.find((s: DayScheduleItem) => s.dayIndex === todayIndex) || effectiveSchedule[0]
+  const businessTz = data.timezone || 'America/Bogota'
   const isTodayOpen = todayScheduleItem ? todayScheduleItem.isOpen : true
-  const isOpenNow = clockTick > 0 ? isBusinessOpenNow(todayScheduleItem, 'America/Bogota') : isTodayOpen
+  const isOpenNow = clockTick > 0 ? isBusinessOpenNow(todayScheduleItem, businessTz) : isTodayOpen
   const activeCover = getCoverById(pageConfig.bannerUrl || DEFAULT_BANNER)
 
-  // Next 12 days for date selector
+  // Next 12 days for date selector computed in the business's real IANA timezone
   const nextDays = Array.from({ length: 12 }, (_, i) => {
-    const d = new Date()
-    d.setDate(d.getDate() + i)
+    const d = new Date(Date.now() + i * 24 * 60 * 60 * 1000)
+    const full = new Intl.DateTimeFormat('en-CA', {
+      timeZone: businessTz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(d)
     return {
-      full: d.toISOString().split('T')[0],
-      dayName: d.toLocaleDateString('es-CO', { weekday: 'short' }),
-      dayNum: d.getDate(),
-      month: d.toLocaleDateString('es-CO', { month: 'short' }),
+      full,
+      dayName: new Intl.DateTimeFormat('es-CO', { timeZone: businessTz, weekday: 'short' }).format(d),
+      dayNum: Number(new Intl.DateTimeFormat('en-US', { timeZone: businessTz, day: 'numeric' }).format(d)),
+      month: new Intl.DateTimeFormat('es-CO', { timeZone: businessTz, month: 'short' }).format(d),
       isToday: i === 0,
     }
   })
@@ -1924,6 +1945,8 @@ export default function PublicBusinessPage() {
             selectedSlot={selectedSlot}
             availableSlots={availableSlots}
             loadingSlots={loadingSlots}
+            bookingReadiness={data.bookingReadiness || null}
+            slotDiagnostic={slotDiagnostic}
             bookingStep={bookingStep}
             bookingError={bookingError}
             bookingSuccess={bookingSuccess}

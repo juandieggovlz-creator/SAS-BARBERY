@@ -6,6 +6,11 @@ import { WhatsAppService } from '@/lib/whatsapp/whatsapp-service'
 import { sendAccountSecurityAlertEmail } from '@/lib/email'
 import { getCanonicalAppUrl } from '@/lib/url'
 import {
+  formatDateTimeLocalized,
+  normalizeBookingDateInput,
+  resolveBusinessTimeZone,
+} from '@/lib/timezone'
+import {
   BookingEngineError,
   rescheduleCentralizedBooking,
   resolveAppointmentCancellation,
@@ -110,7 +115,7 @@ export async function PATCH(
     // Multi-tenant Ownership Verification
     const currentAppt = await prisma.appointment.findUnique({
       where: { id },
-      include: { service: true, barber: true, payment: true, client: true },
+      include: { service: true, barber: true, payment: true, client: true, business: { select: { timezone: true } } },
     })
 
     if (!currentAppt || currentAppt.businessId !== session.businessId) {
@@ -152,6 +157,12 @@ export async function PATCH(
         verifiedByUserId: session.userId,
         verifiedByName: verifierUser?.name || verifierUser?.email || 'Propietario',
       })
+
+      try {
+        await WhatsAppService.sendAppointmentCancellation(id)
+      } catch (err) {
+        console.error('[WhatsApp] Error enviando cancelación con resolución:', err)
+      }
 
       return NextResponse.json({
         ...cancelResult.appointment,
@@ -198,8 +209,9 @@ export async function PATCH(
     }
 
     // ── 2. Si cambia fecha o barbero, usar motor centralizado de reprogramación ──
+    const businessTz = resolveBusinessTimeZone(currentAppt.business?.timezone)
     const requestedDate =
-      body.date !== undefined ? new Date(body.date) : null
+      body.date !== undefined ? normalizeBookingDateInput(body.date, businessTz) : null
     const isDateChanging =
       requestedDate &&
       !isNaN(requestedDate.getTime()) &&
@@ -253,36 +265,28 @@ export async function PATCH(
     if (finalStatus === 'COMPLETED') {
       await ensurePaymentForAppointment(id, { status: 'PENDING' })
       if (currentAppt.status !== 'COMPLETED') {
-        WhatsAppService.sendPostServiceThankYou(id).catch((err) => {
-          console.error(
-            '[WhatsApp] Error enviando agradecimiento post-servicio:',
-            err
-          )
-        })
+        try {
+          await WhatsAppService.sendPostServiceThankYou(id)
+        } catch (err) {
+          console.error('[WhatsApp] Error enviando agradecimiento post-servicio:', err)
+        }
       }
     } else if (
       finalStatus === 'CANCELLED' &&
       currentAppt.status !== 'CANCELLED'
     ) {
-      WhatsAppService.sendAppointmentCancellation(id).catch((err) => {
+      try {
+        await WhatsAppService.sendAppointmentCancellation(id)
+      } catch (err) {
         console.error('[WhatsApp] Error enviando cancelación:', err)
-      })
+      }
       if (appointment.client.email) {
+        const { formattedDate, formattedTime } = formatDateTimeLocalized(appointment.date, businessTz)
         sendAccountSecurityAlertEmail({
           to: appointment.client.email,
           userName: appointment.client.name,
           title: 'Tu cita ha sido cancelada',
-          description: `Tu cita en ${
-            appointment.business.name
-          } programada para el ${appointment.date.toLocaleDateString('es-CO', {
-            weekday: 'long',
-            year: 'numeric',
-            month: 'long',
-            day: 'numeric',
-          })} a las ${appointment.date.toLocaleTimeString('es-CO', {
-            hour: '2-digit',
-            minute: '2-digit',
-          })} ha sido cancelada.`,
+          description: `Tu cita en ${appointment.business.name} programada para el ${formattedDate} a las ${formattedTime} ha sido cancelada.`,
           details: {
             Barbería: appointment.business.name,
             Servicio: appointment.service.name,
@@ -299,12 +303,13 @@ export async function PATCH(
       requestedDate &&
       ['PENDING', 'CONFIRMED'].includes(finalStatus)
     ) {
-      WhatsAppService.sendAppointmentRescheduled(id, requestedDate).catch(
-        (err) => {
-          console.error('[WhatsApp] Error enviando reprogramación:', err)
-        }
-      )
+      try {
+        await WhatsAppService.sendAppointmentRescheduled(id, requestedDate)
+      } catch (err) {
+        console.error('[WhatsApp] Error enviando reprogramación:', err)
+      }
       if (appointment.client.email) {
+        const { formattedDate, formattedTime } = formatDateTimeLocalized(requestedDate, businessTz)
         sendAccountSecurityAlertEmail({
           to: appointment.client.email,
           userName: appointment.client.name,
@@ -312,16 +317,8 @@ export async function PATCH(
           description: `Tu cita en ${appointment.business.name} ha sido reprogramada a una nueva fecha.`,
           details: {
             Barbería: appointment.business.name,
-            'Nueva fecha': requestedDate.toLocaleDateString('es-CO', {
-              weekday: 'long',
-              year: 'numeric',
-              month: 'long',
-              day: 'numeric',
-            }),
-            'Nueva hora': requestedDate.toLocaleTimeString('es-CO', {
-              hour: '2-digit',
-              minute: '2-digit',
-            }),
+            'Nueva fecha': formattedDate,
+            'Nueva hora': formattedTime,
             Servicio: appointment.service.name,
             Barbero: appointment.barber.name,
           },

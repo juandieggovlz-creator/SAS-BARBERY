@@ -374,6 +374,7 @@ export class WhatsAppConversationEngine {
             slug: true,
             phone: true,
             address: true,
+            timezone: true,
             companyId: true,
             depositEnabled: true,
             depositType: true,
@@ -390,6 +391,7 @@ export class WhatsAppConversationEngine {
                     slug: true,
                     phone: true,
                     address: true,
+                    timezone: true,
                     isMainBranch: true,
                     depositEnabled: true,
                     depositType: true,
@@ -837,6 +839,22 @@ export class WhatsAppConversationEngine {
             }
             await this.sendInteractive(businessId, cleanFrom, spec, 'BOOKING_DISABLED')
             return { handled: true, replyText: spec.bodyText, interactiveSent: spec }
+          }
+
+          // Verificación previa de preparación operativa (no iniciar flujo si faltan barberos activos, horarios o servicios)
+          const readiness = await WhatsAppAvailabilityHelper.evaluateBusinessBookingReadiness(targetBusinessId)
+          if (!readiness.ready) {
+            const webUrl = buildBookingWebUrl(targetBranch.slug)
+            const notReadySpec: WhatsAppInteractiveMessageSpec = {
+              type: 'button',
+              bodyText: `ℹ️ *Agenda temporalmente no disponible en ${targetBranch.name}*\n\n${readiness.clientMessage}\n\n🔗 *Web:* ${webUrl}`,
+              buttons: [
+                { id: 'MENU_ADVISOR', title: '👤 Hablar con asesor' },
+                { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
+              ],
+            }
+            await this.sendInteractive(businessId, cleanFrom, notReadySpec, 'BOOKING_NOT_READY')
+            return { handled: true, replyText: notReadySpec.bodyText, interactiveSent: notReadySpec }
           }
 
           return await this.renderServicesStep({
@@ -1591,8 +1609,8 @@ export class WhatsAppConversationEngine {
         ) {
           const [year, month, day] = conv.selectedDate!.split('-').map(Number)
           const [hour, min] = conv.selectedTime!.split(':').map(Number)
-          // Usar zona horaria de la barbería para que 9:00 AM guarde el instante UTC exacto
-          const businessTz = resolveBusinessTimeZone((targetBranch as any)?.page?.theme || DEFAULT_BUSINESS_TIMEZONE)
+          // Usar zona horaria real de la barbería para que 9:00 AM guarde el instante UTC exacto
+          const businessTz = resolveBusinessTimeZone(targetBranch.timezone)
           const appointmentDate = createZonedDate(year, month, day, hour, min, 0, 0, businessTz)
 
           try {
@@ -1624,10 +1642,16 @@ export class WhatsAppConversationEngine {
 
               await WhatsAppService.sendAppointmentRescheduled(rescheduled.id, appointmentDate)
 
-              const webLink = buildBookingWebUrl(targetBranch.slug, rescheduled.reservationCode)
+              const webLink = buildSecureBookingManagementUrl({
+                slug: targetBranch.slug,
+                appointmentId: rescheduled.id,
+                businessId: targetBusinessId,
+                reservationCode: rescheduled.reservationCode,
+                appointmentDate: rescheduled.date,
+              })
               const doneSpec: WhatsAppInteractiveMessageSpec = {
                 type: 'button',
-                bodyText: `✅ *¡Cita reprogramada con éxito en ${targetBranch.name}!*\n\n🔖 *Código:* ${rescheduled.reservationCode}\n📲 *Ver en web:* ${webLink}`,
+                bodyText: `✅ *¡Cita reprogramada con éxito en ${targetBranch.name}!*\n\n🔖 *Código:* ${rescheduled.reservationCode}\n📲 *Gestionar en web:* ${webLink}`,
                 buttons: [
                   { id: 'MENU_MY_APPTS', title: '📋 Ver mis citas' },
                   { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },
@@ -1638,7 +1662,7 @@ export class WhatsAppConversationEngine {
               return { handled: true, replyText: 'Cita reprogramada', interactiveSent: doneSpec }
             }
 
-            const { appointment: newAppointment } = await createCentralizedBooking({
+            const { appointment: newAppointment, financials: bookingFinancials } = await createCentralizedBooking({
               businessId: targetBusinessId,
               serviceId: svcIds[0],
               serviceIds: svcIds,
@@ -1676,9 +1700,13 @@ export class WhatsAppConversationEngine {
               reservationCode: newAppointment.reservationCode,
               appointmentDate: newAppointment.date,
             })
+            const requiresDepositHold =
+              bookingFinancials.depositRequired > 0 && !bookingFinancials.isDepositApproved
             const postConfirmSpec: WhatsAppInteractiveMessageSpec = {
               type: 'button',
-              bodyText: `🎉 *¡Reserva registrada en ${targetBranch.name}!*\n\n🔖 *Código:* ${newAppointment.reservationCode}\n📲 *Gestionar en web:* ${manageUrl}`,
+              bodyText: requiresDepositHold
+                ? `⏳ *Reserva temporal creada en ${targetBranch.name}*\n\n🔖 *Código:* ${newAppointment.reservationCode}\n💳 *Anticipo pendiente:* $${Number(bookingFinancials.depositRequired).toLocaleString('es-CO')} COP\n\n📸 *Envía la foto de tu comprobante aquí mismo* o súbela en tu enlace seguro:\n${manageUrl}`
+                : `🎉 *¡Reserva registrada en ${targetBranch.name}!*\n\n🔖 *Código:* ${newAppointment.reservationCode}\n📲 *Gestionar en web:* ${manageUrl}`,
               buttons: [
                 { id: 'MENU_MY_APPTS', title: '📋 Mis citas' },
                 { id: 'NAV_MAIN_MENU', title: '🏠 Menú principal' },

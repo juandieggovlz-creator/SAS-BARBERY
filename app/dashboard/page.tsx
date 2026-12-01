@@ -120,6 +120,29 @@ interface OverviewData {
   pendingPayments: PendingPayments
   alerts: Alert[]
   clientStats: ClientStats
+  timezone?: string
+  bookingReadiness?: {
+    ready: boolean
+    primaryReasonCode: string
+    clientMessage: string
+    ownerSummary: string
+    checks: Array<{
+      key: string
+      label: string
+      ok: boolean
+      detail: string
+      actionUrl?: string
+      actionLabel?: string
+    }>
+    issues: Array<{
+      code: string
+      severity: 'critical' | 'warning'
+      title: string
+      description: string
+      actionUrl: string
+      actionLabel: string
+    }>
+  }
 }
 
 type DatePreset = 'today' | 'yesterday' | 'week' | 'month' | 'year' | 'custom'
@@ -571,6 +594,85 @@ export default function OwnerDashboardPage() {
         </div>
       </div>
 
+
+      {/* INDICADOR DE PREPARACIÓN OPERATIVA DE RESERVAS (WEB & WHATSAPP) */}
+      {!loading && data?.bookingReadiness && (
+        <div
+          className={`rounded-3xl border shadow-xs p-5 ${
+            data.bookingReadiness.ready && data.bookingReadiness.issues.length === 0
+              ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200/80 dark:border-emerald-800/40'
+              : 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-300/80 dark:border-amber-700/50'
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              {data.bookingReadiness.ready ? (
+                <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+              ) : (
+                <AlertCircle size={16} className="text-amber-600 dark:text-amber-400 shrink-0" />
+              )}
+              <h3 className="text-xs font-black uppercase tracking-widest text-zinc-800 dark:text-zinc-100">
+                Preparación operativa de reservas (Web y WhatsApp)
+              </h3>
+            </div>
+            <span
+              className={`inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider w-fit ${
+                data.bookingReadiness.ready
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
+              }`}
+            >
+              {data.bookingReadiness.ready ? 'Lista para recibir reservas' : 'Requiere configuración'}
+            </span>
+          </div>
+
+          <p className="text-xs text-zinc-600 dark:text-zinc-300 mb-3">
+            {data.bookingReadiness.ownerSummary}
+          </p>
+
+          <div className="flex flex-wrap gap-2 mb-3">
+            {data.bookingReadiness.checks.map((chk) => (
+              <Link
+                key={chk.key}
+                href={chk.actionUrl || '/settings'}
+                title={chk.detail}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-colors ${
+                  chk.ok
+                    ? 'bg-white/80 dark:bg-zinc-900/70 border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-white dark:bg-zinc-900 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-100/60'
+                }`}
+              >
+                <span>{chk.ok ? '✓' : '!'}</span>
+                <span>{chk.label}</span>
+              </Link>
+            ))}
+          </div>
+
+          {data.bookingReadiness.issues.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-amber-200/70 dark:border-amber-800/40">
+              {data.bookingReadiness.issues.map((issue) => (
+                <div
+                  key={issue.code}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-white dark:bg-zinc-900/90 border border-amber-200/80 dark:border-amber-800/50"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-zinc-900 dark:text-white">{issue.title}</p>
+                    <p className="text-[11px] text-zinc-600 dark:text-zinc-400 mt-0.5">
+                      {issue.description}
+                    </p>
+                  </div>
+                  <Link
+                    href={issue.actionUrl}
+                    className="inline-flex items-center justify-center px-3.5 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider bg-zinc-950 text-white dark:bg-amber-400 dark:text-zinc-950 shrink-0 hover:opacity-90 transition-opacity"
+                  >
+                    {issue.actionLabel}
+                  </Link>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* BLOQUE 9 — ALERTAS (va arriba para visibilidad) */}
       {!loading && alerts.length > 0 && (

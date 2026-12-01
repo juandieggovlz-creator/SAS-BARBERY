@@ -65,6 +65,9 @@ export interface AppointmentBookingMeta {
   // ── Declaración Manual por WhatsApp ──
   whatsappPaymentDeclared?: boolean | null
   whatsappDeclaredAt?: string | null
+  // ── Control de Revocación de Enlaces de Autogestión ──
+  managementTokenVersion?: number | null
+  managementTokenRevokedAt?: string | null
 }
 
 const META_MARKER_START = '<!--BARBEROS_META:'

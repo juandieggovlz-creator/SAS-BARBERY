@@ -2202,52 +2202,56 @@ export default function WhatsAppIntegrationSettings() {
 
           const standardTemplatesList = [
             {
-              id: 'barberos_confirmacion_reserva',
-              name: 'barberos_confirmacion_reserva',
-              title: 'Confirmación de Reserva',
+              id: 'barberos_confirmacion_reserva_v2',
+              name: 'barberos_confirmacion_reserva_v2',
+              legacyName: 'barberos_confirmacion_reserva',
+              title: 'Confirmación de Reserva (v2)',
               category: 'UTILITY',
-              description: 'Notificación transaccional inmediata cuando el cliente agenda una cita en línea.',
-              badgeText: 'Revisión Estándar Meta',
-              buttonType: 'Botón Enlace Web',
+              description: 'Confirmación estructurada con detalle completo y botón al portal seguro con token de autogestión.',
+              badgeText: 'Rediseño v2 · Enlace Seguro',
+              buttonType: 'URL: Gestionar mi reserva',
               toggleKey: 'notifyOnConfirmation' as const,
               currentToggle: data.notifyOnConfirmation ?? true,
-              preview: 'Hola Carlos Mendoza, tu reserva en Barbería Elite (Sede Principal) para el Viernes 15 de Octubre a las 10:00 AM con el barbero Andrés Pérez (Corte y Perfilado por $35.000 COP) ha sido confirmada con éxito. Código de reserva: BARB-9876.'
+              preview: '✅ Reserva confirmada\nHola *Carlos Mendoza*, tu cita en *Barbería Elite* ha sido confirmada.\n📅 Fecha · ⏰ Hora · 💈 Profesional · ✂️ Servicios · 💰 Total · 🔖 Código'
             },
             {
-              id: 'barberos_recordatorio_cita',
-              name: 'barberos_recordatorio_cita',
-              title: 'Recordatorio con 3 Botones Nativos',
+              id: 'barberos_recordatorio_cita_v2',
+              name: 'barberos_recordatorio_cita_v2',
+              legacyName: 'barberos_recordatorio_cita',
+              title: 'Recordatorio con Botones Nativos (v2)',
               category: 'UTILITY',
-              description: 'Recordatorio anticipado previo a la cita con 3 botones interactivos de acción inmediata.',
-              badgeText: '3 Botones Nativos',
-              buttonType: 'Sí asistiré / Reprogramar / Cancelar',
+              description: 'Recordatorio estructurado con 3 botones interactivos + enlace seguro para autogestión.',
+              badgeText: 'Rediseño v2 · 3 Botones + URL',
+              buttonType: 'Sí asistiré / Reprogramar / Cancelar / Gestionar',
               toggleKey: 'notifyOnReminder' as const,
               currentToggle: data.notifyOnReminder ?? true,
-              preview: 'Hola Carlos Mendoza, te recordamos tu cita en Barbería Elite (Sede Principal) para el Viernes 15 a las 10:00 AM con Andrés Pérez (Corte Clásico). Código: BARB-9876. Por favor confirma tu asistencia o gestiona tu horario con los botones inferiores:'
+              preview: '🔔 Recordatorio de tu cita\nHola *Carlos Mendoza*, te recordamos tu próxima cita en *Barbería Elite*.\n📅 Fecha · ⏰ Hora · 💈 Profesional · ✂️ Servicios · 🔖 Código'
             },
             {
-              id: 'barberos_reprogramacion_cita',
-              name: 'barberos_reprogramacion_cita',
-              title: 'Notificación de Reprogramación',
+              id: 'barberos_reprogramacion_cita_v2',
+              name: 'barberos_reprogramacion_cita_v2',
+              legacyName: 'barberos_reprogramacion_cita',
+              title: 'Notificación de Reprogramación (v2)',
               category: 'UTILITY',
-              description: 'Notificación formal cuando una cita es actualizada de fecha u hora en el sistema.',
-              badgeText: 'Transaccional',
-              buttonType: 'Botón Enlace Web',
+              description: 'Aviso estructurado con la nueva fecha/hora confirmada y botón al portal seguro.',
+              badgeText: 'Rediseño v2 · Enlace Seguro',
+              buttonType: 'URL: Gestionar mi reserva',
               toggleKey: 'notifyOnReschedule' as const,
               currentToggle: data.notifyOnReschedule ?? true,
-              preview: 'Hola Carlos Mendoza, tu cita en Barbería Elite ha sido reprogramada con éxito para el Sábado 16 de Octubre a las 11:00 AM con Andrés Pérez (Corte Clásico). Código: BARB-9876.'
+              preview: '🔄 Cita reprogramada\nHola *Carlos Mendoza*, tu cita en *Barbería Elite* fue reprogramada con éxito.\n📅 Nueva fecha · ⏰ Nueva hora · 💈 Profesional · ✂️ Servicios · 🔖 Código'
             },
             {
-              id: 'barberos_cancelacion_cita',
-              name: 'barberos_cancelacion_cita',
-              title: 'Notificación de Cancelación',
+              id: 'barberos_cancelacion_cita_v2',
+              name: 'barberos_cancelacion_cita_v2',
+              legacyName: 'barberos_cancelacion_cita',
+              title: 'Notificación de Cancelación (v2)',
               category: 'UTILITY',
-              description: 'Aviso formal cuando una cita es cancelada por el cliente o por la barbería.',
-              badgeText: 'Transaccional',
-              buttonType: 'Botón Enlace Web',
+              description: 'Aviso formal estructurado de cancelación con botón para agendar una nueva visita.',
+              badgeText: 'Rediseño v2 · Transaccional',
+              buttonType: 'URL: Agendar nueva cita',
               toggleKey: 'notifyOnCancellation' as const,
               currentToggle: data.notifyOnCancellation ?? true,
-              preview: 'Hola Carlos Mendoza, te informamos que tu cita en Barbería Elite programada para el Viernes 15 de Octubre a las 10:00 AM ha sido cancelada. Código: BARB-9876.'
+              preview: '❌ Cita cancelada\nHola *Carlos Mendoza*, te confirmamos que tu cita en *Barbería Elite* ha sido cancelada.\n📅 Fecha original · ⏰ Hora original · 🔖 Código'
             }
           ]
 
@@ -2328,9 +2332,11 @@ export default function WhatsAppIntegrationSettings() {
               {/* Grid de las 4 Plantillas Estándar (Responsivo) */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
                 {standardTemplatesList.map((tpl) => {
-                  const metaTpl = templatesData[tpl.name]
-                  const status = metaTpl?.status || 'NOT_CREATED'
-                  const rejectedReason = metaTpl?.rejectedReason
+                  const metaTplV2 = templatesData[tpl.name]
+                  const metaTplV1 = templatesData[tpl.legacyName]
+                  const status = metaTplV2?.status || 'NOT_CREATED'
+                  const legacyApproved = metaTplV1?.status === 'APPROVED' && status !== 'APPROVED'
+                  const rejectedReason = metaTplV2?.rejectedReason
 
                   return (
                     <div
@@ -2369,7 +2375,12 @@ export default function WhatsAppIntegrationSettings() {
 
                         {/* Vista Previa del Contenido Oficial */}
                         <div className="p-3.5 rounded-2xl bg-white dark:bg-zinc-900/80 border border-zinc-200/80 dark:border-zinc-800 text-[11px] text-zinc-700 dark:text-zinc-300 leading-relaxed font-sans relative">
-                          <p className="line-clamp-4 break-words">{tpl.preview}</p>
+                          <p className="whitespace-pre-line break-words">{tpl.preview}</p>
+                          {legacyApproved && (
+                            <p className="mt-2 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              ✓ Versión v1 aprobada en uso automático mientras Meta aprueba v2 (sin interrupción).
+                            </p>
+                          )}
                           <div className="mt-2.5 pt-2 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold text-zinc-400">
                             <span className="shrink-0">Tipo de Botones:</span>
                             <span className="text-emerald-500 font-mono text-right break-words">{tpl.buttonType}</span>

@@ -733,7 +733,10 @@ export async function POST(request: Request) {
                           }
                         })
 
-                        const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(new Date(appt.date))
+                        const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(
+                          new Date(appt.date),
+                          appt.business?.timezone
+                        )
                         await WhatsAppService.sendInteractiveMessage({
                           businessId: integration.businessId,
                           to: cleanFrom,
@@ -869,7 +872,10 @@ export async function POST(request: Request) {
                           }
                         })
 
-                        const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(new Date(appt.date))
+                        const { formattedDate, formattedTime } = WhatsAppService.formatDateTime(
+                          new Date(appt.date),
+                          appt.business?.timezone
+                        )
                         await WhatsAppService.sendInteractiveMessage({
                           businessId: integration.businessId,
                           to: cleanFrom,
@@ -888,6 +894,147 @@ export async function POST(request: Request) {
                       }
                     }
                     continue
+                  }
+                }
+
+                // 4.5 Captura de Comprobante de Anticipo enviado como imagen/documento por WhatsApp
+                // REGLA DE SEGURIDAD: NUNCA marca depositPaid = true ni confirma automáticamente el pago.
+                if (
+                  cleanFrom &&
+                  (message.type === 'image' || message.type === 'document') &&
+                  allowedByPlan
+                ) {
+                  const mediaObj = message.type === 'image' ? message.image : message.document
+                  const mediaId: string | undefined = mediaObj?.id
+                  const mimeType: string = mediaObj?.mime_type || 'image/jpeg'
+                  const caption: string = mediaObj?.caption || ''
+
+                  // Buscar si este cliente tiene una reserva temporal pendiente de comprobante
+                  const pendingDepositAppt = await prisma.appointment.findFirst({
+                    where: {
+                      ...tenantApptScope,
+                      status: 'PENDING',
+                      depositRequired: { gt: 0 },
+                      depositPaid: false,
+                      client: {
+                        phone: { contains: cleanFrom.slice(-10) },
+                      },
+                    },
+                    include: {
+                      business: { select: { id: true, name: true, slug: true, phone: true, timezone: true } },
+                      client: { select: { id: true, name: true, phone: true } },
+                    },
+                    orderBy: { createdAt: 'desc' },
+                  })
+
+                  if (pendingDepositAppt && mediaId && integration.metaAccessToken) {
+                    const { WhatsAppService } = await import('@/lib/whatsapp/whatsapp-service')
+                    const { safeDecryptToken } = await import('@/lib/crypto')
+                    const { submitDepositProof } = await import('@/lib/booking/booking-engine')
+                    const { buildSecureBookingManagementUrl } = await import('@/lib/booking/booking-token')
+                    const { buildWhatsAppIdempotencyKey } = await import('@/lib/whatsapp/idempotency')
+
+                    const isImageMime = /^image\/(png|jpeg|jpg|webp)$/i.test(mimeType)
+                    const accessToken = safeDecryptToken(integration.metaAccessToken)
+
+                    if (!isImageMime) {
+                      await WhatsAppService.sendDirectMessage({
+                        businessId: integration.businessId,
+                        to: cleanFrom,
+                        appointmentId: pendingDepositAppt.id,
+                        tag: 'DEPOSIT_PROOF_UNSUPPORTED_FORMAT',
+                        text: `ℹ️ Para validar el anticipo de tu reserva *${pendingDepositAppt.reservationCode}*, por favor envía el comprobante como *imagen* (foto o captura JPG/PNG).`,
+                      })
+                      continue
+                    }
+
+                    if (accessToken) {
+                      try {
+                        // 1. Obtener URL temporal de descarga en Meta Graph API v22.0
+                        const metaMediaRes = await fetch(
+                          `https://graph.facebook.com/v22.0/${encodeURIComponent(mediaId)}`,
+                          { headers: { Authorization: `Bearer ${accessToken}` } }
+                        )
+                        const metaMediaJson = await metaMediaRes.json()
+                        if (metaMediaRes.ok && metaMediaJson?.url) {
+                          const binaryRes = await fetch(metaMediaJson.url, {
+                            headers: { Authorization: `Bearer ${accessToken}` },
+                          })
+                          if (binaryRes.ok) {
+                            const buf = Buffer.from(await binaryRes.arrayBuffer())
+                            if (buf.byteLength <= 5 * 1024 * 1024) {
+                              const dataUrl = `data:${mimeType};base64,${buf.toString('base64')}`
+                              await submitDepositProof({
+                                appointmentId: pendingDepositAppt.id,
+                                businessId: pendingDepositAppt.businessId,
+                                proofUrl: dataUrl,
+                                depositChannelLabel: 'WhatsApp (Imagen)',
+                                proofReference: caption ? caption.slice(0, 80) : `wamid:${messageId || 'media'}`,
+                              })
+
+                              // Notificar al propietario/admin en el dashboard para verificación manual
+                              const managers = await prisma.user.findMany({
+                                where: {
+                                  businessId: pendingDepositAppt.businessId,
+                                  role: { in: ['OWNER', 'BRANCH_ADMIN'] },
+                                },
+                                select: { id: true },
+                              })
+                              if (managers.length > 0) {
+                                await prisma.appNotification.createMany({
+                                  data: managers.map((u) => ({
+                                    userId: u.id,
+                                    businessId: pendingDepositAppt.businessId,
+                                    appointmentId: pendingDepositAppt.id,
+                                    type: 'APPOINTMENT_STATUS_CHANGED',
+                                    title: 'Comprobante de anticipo recibido por WhatsApp',
+                                    message: `${pendingDepositAppt.client?.name || 'Cliente'} envió un comprobante para la cita #${pendingDepositAppt.reservationCode}. Pendiente de verificación manual.`,
+                                  })),
+                                }).catch(() => {})
+                              }
+
+                              // Alerta opcional por WhatsApp al teléfono del negocio (idempotente)
+                              const bizPhone = WhatsAppService.normalizePhoneNumber(
+                                integration.phoneNumber || pendingDepositAppt.business?.phone
+                              )
+                              if (bizPhone && bizPhone !== cleanFrom) {
+                                await WhatsAppService.sendDirectMessage({
+                                  businessId: pendingDepositAppt.businessId,
+                                  to: bizPhone,
+                                  appointmentId: pendingDepositAppt.id,
+                                  tag: 'DEPOSIT_PROOF_OWNER_ALERT',
+                                  idempotencyKey: buildWhatsAppIdempotencyKey(
+                                    'DEPOSIT_PROOF_OWNER_ALERT',
+                                    pendingDepositAppt.id,
+                                    messageId || String(Date.now())
+                                  ),
+                                  text: `💳 *Nuevo comprobante de anticipo recibido*\n\n👤 *Cliente:* ${pendingDepositAppt.client?.name || 'Cliente'}\n🔖 *Código:* ${pendingDepositAppt.reservationCode}\n\nIngresa a tu panel de BarberOS para verificar y aprobar el pago manualmente.`,
+                                }).catch(() => {})
+                              }
+
+                              const manageUrl = buildSecureBookingManagementUrl({
+                                slug: pendingDepositAppt.business.slug,
+                                appointmentId: pendingDepositAppt.id,
+                                businessId: pendingDepositAppt.businessId,
+                                reservationCode: pendingDepositAppt.reservationCode,
+                                appointmentDate: pendingDepositAppt.date,
+                              })
+
+                              await WhatsAppService.sendDirectMessage({
+                                businessId: integration.businessId,
+                                to: cleanFrom,
+                                appointmentId: pendingDepositAppt.id,
+                                tag: 'DEPOSIT_PROOF_RECEIVED',
+                                text: `✅ *¡Comprobante recibido para tu reserva ${pendingDepositAppt.reservationCode}!*\n\nTu pago quedó en *verificación manual* por el equipo de *${pendingDepositAppt.business.name}*. En cuanto sea validado recibirás la confirmación definitiva de tu cita.\n\n📲 Consultar estado:\n${manageUrl}`,
+                              })
+                              continue
+                            }
+                          }
+                        }
+                      } catch (proofErr) {
+                        console.error('[Meta Webhook] Error procesando comprobante de anticipo:', proofErr)
+                      }
+                    }
                   }
                 }
 

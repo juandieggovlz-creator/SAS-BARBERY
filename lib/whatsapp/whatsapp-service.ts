@@ -2,9 +2,20 @@ import { getPublicPageUrl } from '@/lib/url'
 import {
   formatDateTimeLocalized,
   resolveBusinessTimeZone,
-  DEFAULT_BUSINESS_TIMEZONE
+  DEFAULT_BUSINESS_TIMEZONE,
+  formatBusinessLocationLabel,
 } from '@/lib/timezone'
-import { buildSecureBookingManagementUrl } from '@/lib/booking/booking-token'
+import {
+  buildSecureBookingManagementPathSuffix,
+  buildSecureBookingManagementUrl,
+} from '@/lib/booking/booking-token'
+import {
+  acquireWhatsAppSendLock,
+  buildWhatsAppIdempotencyKey,
+  finalizeWhatsAppSendLock,
+  markWhatsAppMetaCallStarted,
+} from './idempotency'
+import { resolveActiveMetaTemplateVersion } from './meta-template-manager'
 import { prisma } from '../prisma'
 import { MetaCloudProvider } from './meta-provider'
 import { WhatsAppInteractiveMessageSpec, WhatsAppSendResult } from './types'
@@ -199,7 +210,9 @@ export class WhatsAppService {
     templateComponents,
     fallbackText,
     appointmentId,
-    tag
+    tag,
+    idempotencyKey,
+    skipTemplate,
   }: {
     businessId: string
     to: string
@@ -217,7 +230,10 @@ export class WhatsAppService {
     fallbackText: string
     appointmentId?: string
     tag: string
+    idempotencyKey?: string
+    skipTemplate?: boolean
   }): Promise<WhatsAppSendResult> {
+    let lockedLogId: string | null = null
     try {
       const normalizedTo = this.normalizePhoneNumber(to)
       if (!normalizedTo) {
@@ -242,114 +258,194 @@ export class WhatsAppService {
         return { success: false, error: 'No se pudo descifrar el Access Token de Meta' }
       }
 
+      // Adquisición atómica de lock persistente si se proporcionó `idempotencyKey`
+      if (idempotencyKey) {
+        const lock = await acquireWhatsAppSendLock({
+          idempotencyKey,
+          businessId,
+          integrationId: integration.id,
+          appointmentId: appointmentId || null,
+          from: integration.phoneNumber || 'BARBEROS',
+          to: normalizedTo,
+          tag,
+          initialBody: `[EN TRÁNSITO: ${tag}]`,
+          metadata: { templateName },
+        })
+        if (!lock.acquired) {
+          return {
+            success: lock.reason === 'ALREADY_SENT' || lock.reason === 'IN_FLIGHT',
+            messageId: lock.existingMetaMessageId || `deduplicated_${lock.reason || 'LOCKED'}`,
+            ...(lock.reason === 'AMBIGUOUS_FAILURE_BLOCKED' || lock.reason === 'FAILED_NON_RETRYABLE'
+              ? { error: `Envío bloqueado por idempotencia (${lock.reason})` }
+              : {}),
+          }
+        }
+        lockedLogId = lock.logId || null
+      }
+
       // Consultar estado de la plantilla en el registro local sincronizado de Meta
       const templatesData = (integration.metaTemplatesData as Record<string, { status?: string }>) || {}
       const templateRecord = templatesData[templateName]
-      const isTemplateApproved = templateRecord?.status === 'APPROVED'
+      const isTemplateApproved = !skipTemplate && templateRecord?.status === 'APPROVED'
 
       const isInside24h = await this.isWithin24HourWindow(businessId, normalizedTo)
 
       let result: WhatsAppSendResult
       let sentMode: 'TEMPLATE' | 'TEXT'
+      let isNetworkException = false
 
       if (isTemplateApproved) {
-        // Modo preferido: Plantilla Oficial de Meta (UTILITY)
-        result = await MetaCloudProvider.sendTemplateMessage({
-          phoneNumberId: integration.metaPhoneNumberId,
-          accessToken: decryptedAccessToken,
-          to: normalizedTo,
-          templateName,
-          languageCode: 'es',
-          components: templateComponents
-        })
         sentMode = 'TEMPLATE'
+        if (lockedLogId) {
+          await markWhatsAppMetaCallStarted(lockedLogId, { mode: 'TEMPLATE', templateName, isInside24h })
+        }
+        try {
+          result = await MetaCloudProvider.sendTemplateMessage({
+            phoneNumberId: integration.metaPhoneNumberId,
+            accessToken: decryptedAccessToken,
+            to: normalizedTo,
+            templateName,
+            languageCode: 'es',
+            components: templateComponents
+          })
+        } catch (netErr: unknown) {
+          isNetworkException = true
+          result = {
+            success: false,
+            error: netErr instanceof Error ? netErr.message : 'Network error calling Meta API',
+          }
+        }
       } else if (isInside24h) {
-        // Dentro de la ventana de 24 horas: Permite texto enriquecido
-        result = await MetaCloudProvider.sendTextMessage({
-          phoneNumberId: integration.metaPhoneNumberId,
-          accessToken: decryptedAccessToken,
-          to: normalizedTo,
-          text: fallbackText
-        })
         sentMode = 'TEXT'
+        if (lockedLogId) {
+          await markWhatsAppMetaCallStarted(lockedLogId, { mode: 'TEXT', templateName, isInside24h })
+        }
+        try {
+          result = await MetaCloudProvider.sendTextMessage({
+            phoneNumberId: integration.metaPhoneNumberId,
+            accessToken: decryptedAccessToken,
+            to: normalizedTo,
+            text: fallbackText
+          })
+        } catch (netErr: unknown) {
+          isNetworkException = true
+          result = {
+            success: false,
+            error: netErr instanceof Error ? netErr.message : 'Network error calling Meta API',
+          }
+        }
       } else {
-        // Fuera de la ventana de 24 horas y sin plantilla aprobada:
-        // Meta rechazaría con código 131047. Bloqueamos el intento fallido para proteger la reputación WABA.
         const errorMsg = `No se puede enviar ${tag}: La plantilla ${templateName} no está aprobada en Meta y el usuario está fuera de la ventana de 24h.`
         console.warn(`[WhatsAppService] ${errorMsg}`)
 
+        if (lockedLogId) {
+          await finalizeWhatsAppSendLock({
+            logId: lockedLogId,
+            result: { success: false, error: errorMsg },
+            messageBody: fallbackText,
+            mode: 'TEXT',
+            templateName,
+            isInside24h: false,
+            extraPayload: { templateStatus: templateRecord?.status || 'NOT_CREATED' },
+          })
+        } else {
+          await prisma.whatsAppMessageLog.create({
+            data: {
+              businessId,
+              integrationId: integration.id,
+              appointmentId: appointmentId || null,
+              direction: 'OUTBOUND',
+              status: 'FAILED',
+              provider: 'META',
+              from: integration.phoneNumber || 'BARBEROS',
+              to: normalizedTo,
+              messageBody: fallbackText,
+              errorDetails: errorMsg,
+              rawPayload: {
+                tag,
+                templateName,
+                templateStatus: templateRecord?.status || 'NOT_CREATED',
+                isInside24h: false
+              }
+            }
+          })
+        }
+
+        return { success: false, error: errorMsg }
+      }
+
+      const finalBody = sentMode === 'TEMPLATE' ? `[PLANTILLA META: ${templateName}]` : fallbackText
+
+      if (lockedLogId) {
+        await finalizeWhatsAppSendLock({
+          logId: lockedLogId,
+          result,
+          messageBody: finalBody,
+          mode: sentMode,
+          templateName,
+          isInside24h,
+          isNetworkException,
+        })
+      } else {
         await prisma.whatsAppMessageLog.create({
           data: {
             businessId,
             integrationId: integration.id,
             appointmentId: appointmentId || null,
             direction: 'OUTBOUND',
-            status: 'FAILED',
+            status: result.success ? 'SENT' : 'FAILED',
             provider: 'META',
             from: integration.phoneNumber || 'BARBEROS',
             to: normalizedTo,
-            messageBody: fallbackText,
-            errorDetails: errorMsg,
+            messageBody: finalBody,
+            errorDetails: result.error || null,
+            sentAt: result.success ? new Date() : null,
             rawPayload: {
               tag,
+              mode: sentMode,
               templateName,
-              templateStatus: templateRecord?.status || 'NOT_CREATED',
-              isInside24h: false
+              metaMessageId: result.messageId || null,
+              isInside24h,
+              ...(result.rawResponse ? { raw: result.rawResponse } : {})
             }
           }
         })
-
-        return { success: false, error: errorMsg }
       }
-
-      // Registrar auditoría del mensaje enviado o fallido
-      await prisma.whatsAppMessageLog.create({
-        data: {
-          businessId,
-          integrationId: integration.id,
-          appointmentId: appointmentId || null,
-          direction: 'OUTBOUND',
-          status: result.success ? 'SENT' : 'FAILED',
-          provider: 'META',
-          from: integration.phoneNumber || 'BARBEROS',
-          to: normalizedTo,
-          messageBody: sentMode === 'TEMPLATE' ? `[PLANTILLA META: ${templateName}]` : fallbackText,
-          errorDetails: result.error || null,
-          sentAt: result.success ? new Date() : null,
-          rawPayload: {
-            tag,
-            mode: sentMode,
-            templateName,
-            metaMessageId: result.messageId || null,
-            isInside24h,
-            ...(result.rawResponse ? { raw: result.rawResponse } : {})
-          }
-        }
-      })
 
       return result
     } catch (err: unknown) {
       console.error('Error en sendSmartMessage:', err)
-      return { success: false, error: err instanceof Error ? err.message : 'Error al enviar mensaje' }
+      const errMsg = err instanceof Error ? err.message : 'Error al enviar mensaje'
+      if (lockedLogId) {
+        await finalizeWhatsAppSendLock({
+          logId: lockedLogId,
+          result: { success: false, error: errMsg },
+          isNetworkException: true,
+        }).catch(() => {})
+      }
+      return { success: false, error: errMsg }
     }
   }
 
   /**
-   * Envía un mensaje directo de texto plano (usado principalmente por el bot de bienvenida dentro de ventana de 24h)
+   * Envía un mensaje directo de texto plano (con idempotencia opcional para alertas/notificaciones)
    */
   static async sendDirectMessage({
     businessId,
     to,
     text,
     appointmentId,
-    tag
+    tag,
+    idempotencyKey,
   }: {
     businessId: string
     to: string
     text: string
     appointmentId?: string
     tag?: string
+    idempotencyKey?: string
   }): Promise<WhatsAppSendResult> {
+    let lockedLogId: string | null = null
     try {
       const normalizedTo = this.normalizePhoneNumber(to)
       if (!normalizedTo) {
@@ -374,38 +470,88 @@ export class WhatsAppService {
         return { success: false, error: 'No se pudo descifrar el Access Token de Meta' }
       }
 
-      const result = await MetaCloudProvider.sendTextMessage({
-        phoneNumberId: integration.metaPhoneNumberId,
-        accessToken: decryptedAccessToken,
-        to: normalizedTo,
-        text
-      })
-
-      await prisma.whatsAppMessageLog.create({
-        data: {
+      if (idempotencyKey) {
+        const lock = await acquireWhatsAppSendLock({
+          idempotencyKey,
           businessId,
           integrationId: integration.id,
           appointmentId: appointmentId || null,
-          direction: 'OUTBOUND',
-          status: result.success ? 'SENT' : 'FAILED',
-          provider: 'META',
           from: integration.phoneNumber || 'BARBEROS',
           to: normalizedTo,
-          messageBody: text,
-          errorDetails: result.error || null,
-          sentAt: result.success ? new Date() : null,
-          rawPayload: {
-            tag: tag || 'DIRECT_MESSAGE',
-            metaMessageId: result.messageId || null,
-            ...(result.rawResponse ? { raw: result.rawResponse } : {})
+          tag: tag || 'DIRECT_MESSAGE',
+          initialBody: text,
+        })
+        if (!lock.acquired) {
+          return {
+            success: lock.reason === 'ALREADY_SENT' || lock.reason === 'IN_FLIGHT',
+            messageId: lock.existingMetaMessageId || `deduplicated_${lock.reason || 'LOCKED'}`,
           }
         }
-      })
+        lockedLogId = lock.logId || null
+        if (lockedLogId) {
+          await markWhatsAppMetaCallStarted(lockedLogId, { mode: 'TEXT' })
+        }
+      }
+
+      let result: WhatsAppSendResult
+      let isNetworkException = false
+      try {
+        result = await MetaCloudProvider.sendTextMessage({
+          phoneNumberId: integration.metaPhoneNumberId,
+          accessToken: decryptedAccessToken,
+          to: normalizedTo,
+          text
+        })
+      } catch (netErr: unknown) {
+        isNetworkException = true
+        result = {
+          success: false,
+          error: netErr instanceof Error ? netErr.message : 'Network error calling Meta API',
+        }
+      }
+
+      if (lockedLogId) {
+        await finalizeWhatsAppSendLock({
+          logId: lockedLogId,
+          result,
+          messageBody: text,
+          mode: 'TEXT',
+          isNetworkException,
+        })
+      } else {
+        await prisma.whatsAppMessageLog.create({
+          data: {
+            businessId,
+            integrationId: integration.id,
+            appointmentId: appointmentId || null,
+            direction: 'OUTBOUND',
+            status: result.success ? 'SENT' : 'FAILED',
+            provider: 'META',
+            from: integration.phoneNumber || 'BARBEROS',
+            to: normalizedTo,
+            messageBody: text,
+            errorDetails: result.error || null,
+            sentAt: result.success ? new Date() : null,
+            rawPayload: {
+              tag: tag || 'DIRECT_MESSAGE',
+              metaMessageId: result.messageId || null,
+              ...(result.rawResponse ? { raw: result.rawResponse } : {})
+            }
+          }
+        })
+      }
 
       return result
     } catch (err: unknown) {
       console.error('Error en sendDirectMessage:', err)
       const error = err instanceof Error ? err.message : 'Error al enviar mensaje'
+      if (lockedLogId) {
+        await finalizeWhatsAppSendLock({
+          logId: lockedLogId,
+          result: { success: false, error },
+          isNetworkException: true,
+        }).catch(() => {})
+      }
       return { success: false, error }
     }
   }
@@ -514,6 +660,7 @@ export class WhatsAppService {
             include: {
               whatsAppIntegration: true,
               page: true,
+              company: { select: { name: true } },
             }
           }
         }
@@ -528,41 +675,12 @@ export class WhatsAppService {
         return { success: false, error: 'Integración Meta WhatsApp inactiva o no configurada' }
       }
 
-      // Verificación de toggle de confirmación
       if (integration.notifyOnConfirmation === false) {
         return { success: true, messageId: 'skipped_by_owner_toggle' }
       }
 
-      // Verificación de consentimiento explícito del cliente (GDPR / Privacidad)
       if (appt.client && appt.client.whatsappConsent === false) {
         return { success: false, error: 'El cliente ha revocado el consentimiento para recibir mensajes por WhatsApp' }
-      }
-
-      const financials = resolveAppointmentFinancials(appt)
-      const depositConfig = parseBusinessDepositConfig(appt.business)
-      const requiresDeposit = financials.depositRequired > 0
-      const isDepositApproved = financials.isDepositApproved
-
-      const confirmationTag =
-        requiresDeposit && !isDepositApproved
-          ? 'CONFIRMATION_HOLD'
-          : 'CONFIRMATION_APPROVED'
-
-      // Deduplicación idempotente robusta: si ya se envió (o está procesándose) un mensaje con este tag para esta cita
-      const existingSentLog = await prisma.whatsAppMessageLog.findFirst({
-        where: {
-          appointmentId: appt.id,
-          direction: 'OUTBOUND',
-          status: { in: ['SENT', 'DELIVERED', 'READ'] },
-          rawPayload: {
-            path: ['tag'],
-            equals: confirmationTag,
-          },
-        },
-      })
-
-      if (existingSentLog) {
-        return { success: true, messageId: 'already_confirmed_deduplicated' }
       }
 
       const clientPhone = this.normalizePhoneNumber(appt.client?.phone)
@@ -570,49 +688,75 @@ export class WhatsAppService {
         return { success: false, error: 'El cliente no tiene un teléfono válido registrado' }
       }
 
-      // Zona horaria de la barbería para formateo riguroso y exacto
-      const businessTz = resolveBusinessTimeZone(appt.business?.page?.theme || DEFAULT_BUSINESS_TIMEZONE)
+      const financials = resolveAppointmentFinancials(appt)
+      const depositConfig = parseBusinessDepositConfig(appt.business)
+      const requiresDeposit = financials.depositRequired > 0
+      const isDepositApproved = financials.isDepositApproved
+
+      const isHold = requiresDeposit && !isDepositApproved
+      const confirmationTag = isHold ? 'CONFIRMATION_HOLD' : 'CONFIRMATION_APPROVED'
+      const idempotencyKey = buildWhatsAppIdempotencyKey(confirmationTag, appt.id)
+
+      const businessTz = resolveBusinessTimeZone(appt.business.timezone)
       const { formattedDate, formattedTime } = this.formatDateTime(new Date(appt.date), businessTz)
-      
-      // Enlace seguro criptográfico con token de autogestión
-      const secureManagementUrl = buildSecureBookingManagementUrl({
+      const tokenVersion = Number(financials.meta.managementTokenVersion || 1)
+
+      const securePathSuffix = buildSecureBookingManagementPathSuffix({
         slug: appt.business.slug,
         appointmentId: appt.id,
         businessId: appt.businessId,
         reservationCode: appt.reservationCode,
         appointmentDate: new Date(appt.date),
+        tokenVersion,
       })
-      const reservationUrl = secureManagementUrl
+      const reservationUrl = buildSecureBookingManagementUrl({
+        slug: appt.business.slug,
+        appointmentId: appt.id,
+        businessId: appt.businessId,
+        reservationCode: appt.reservationCode,
+        appointmentDate: new Date(appt.date),
+        tokenVersion,
+      })
+
       const serviceDisplay = financials.serviceNamesJoined || appt.service?.name || 'Servicio Barbería'
-      const totalPriceDisplay = `$${Number(financials.totalPrice).toLocaleString('es-CO')}`
-      const barberName = appt.barber?.name || 'Barbero Asignado'
-      const clientName = appt.client?.name || 'Cliente'
-      const businessName = appt.business.name
+      const totalPriceDisplay = `$${Number(financials.totalPrice).toLocaleString('es-CO')} COP`
+      const barberName = (appt.barber?.name || 'Profesional asignado').trim()
+      const clientName = (appt.client?.name || 'Cliente').trim()
+      const locationLabel = formatBusinessLocationLabel(appt.business.name, appt.business.company?.name)
+      const branchLabelV1 =
+        appt.business.company?.name &&
+        appt.business.company.name.trim().toLowerCase() !== appt.business.name.trim().toLowerCase()
+          ? appt.business.name.trim()
+          : 'Principal'
 
       let renderedBody = ''
-      if (requiresDeposit && !isDepositApproved) {
+      if (isHold) {
         const methodsText = formatPaymentMethodsSummary(depositConfig)
-        renderedBody = `👋 ¡Hola *${clientName}*!
-Hemos creado tu *reserva temporal* en *${businessName}* 💈✂️
+        const holdMinutes = depositConfig.paymentMethods.holdMinutes || 30
+        renderedBody = `⏳ *Reserva temporal pendiente de anticipo*
+
+Hola *${clientName}*, hemos reservado temporalmente tu horario en *${locationLabel}* 💈
 
 📅 *Fecha:* ${formattedDate}
 ⏰ *Hora:* ${formattedTime}
-💈 *Barbero:* ${barberName}
-💇‍♂️ *Servicio:* ${serviceDisplay}
+💈 *Profesional:* ${barberName}
+✂️ *Servicios:* ${serviceDisplay}
 💰 *Total:* ${totalPriceDisplay}
-💳 *Anticipo requerido:* $${Number(financials.depositRequired).toLocaleString('es-CO')}
-💵 *Saldo restante en barbería:* $${Number(financials.remainingBalance).toLocaleString('es-CO')}
-🔖 *Código de reserva:* ${appt.reservationCode}
+💳 *Anticipo requerido:* $${Number(financials.depositRequired).toLocaleString('es-CO')} COP
+💵 *Saldo en barbería:* $${Number(financials.remainingBalance).toLocaleString('es-CO')} COP
+🔖 *Código:* ${appt.reservationCode}
 
-${methodsText ? `📌 *Medios de pago autorizados:*\n${methodsText}\n\n` : ''}⏳ *Importante:* Tu horario está protegido por *${depositConfig.paymentMethods.holdMinutes || 30} minutos*. Envía tu comprobante por este chat o adjúntalo en:
-${reservationUrl}`
+${methodsText ? `📌 *Medios de pago autorizados:*\n${methodsText}\n\n` : ''}⚠️ *Importante:* Tu turno queda bloqueado por *${holdMinutes} minutos*. Envía la imagen del comprobante directamente por este chat o súbela en tu enlace seguro:
+${reservationUrl}
+
+_Tu cita quedará confirmada definitivamente una vez la barbería verifique el comprobante._`
       } else {
         const templateToUse = integration.confirmTemplate || DEFAULT_CONFIRM_TEMPLATE
         renderedBody = this.renderTemplate(templateToUse, {
           clientName,
           cliente: clientName,
-          businessName,
-          barberia: businessName,
+          businessName: locationLabel,
+          barberia: locationLabel,
           barberName,
           barbero: barberName,
           serviceName: serviceDisplay,
@@ -632,49 +776,73 @@ ${reservationUrl}`
         })
 
         if (requiresDeposit && isDepositApproved) {
-          renderedBody += `\n\n✅ *Anticipo verificado:* $${Number(financials.depositPaidAmount).toLocaleString('es-CO')}\n💵 *Saldo pendiente en barbería:* $${Number(financials.remainingBalance).toLocaleString('es-CO')}`
+          renderedBody += `\n\n✅ *Anticipo verificado:* $${Number(financials.depositPaidAmount).toLocaleString('es-CO')} COP\n💵 *Saldo pendiente en barbería:* $${Number(financials.remainingBalance).toLocaleString('es-CO')} COP`
         }
       }
 
-      // Componentes de la plantilla oficial de Meta: barberos_confirmacion_reserva
-      // Variables: {{1}} Cliente, {{2}} Negocio, {{3}} Sede, {{4}} Fecha, {{5}} Hora, {{6}} Barbero, {{7}} Servicio, {{8}} Precio, {{9}} Código
-      const metaComponents = [
+      const templatesData = (integration.metaTemplatesData as Record<string, { status?: string }>) || {}
+      const resolvedTpl = resolveActiveMetaTemplateVersion(templatesData, 'confirmation')
+
+      const metaComponentsV2 = [
         {
           type: 'body' as const,
           parameters: [
             { type: 'text' as const, text: clientName },
-            { type: 'text' as const, text: businessName },
-            { type: 'text' as const, text: appt.business.name },
+            { type: 'text' as const, text: locationLabel },
             { type: 'text' as const, text: formattedDate },
             { type: 'text' as const, text: formattedTime },
             { type: 'text' as const, text: barberName },
             { type: 'text' as const, text: serviceDisplay },
             { type: 'text' as const, text: totalPriceDisplay },
             { type: 'text' as const, text: appt.reservationCode },
-          ]
+          ],
         },
         {
           type: 'button' as const,
           sub_type: 'url' as const,
           index: 0,
-          parameters: [
-            { type: 'text' as const, text: `${appt.business.slug}?reserva=${encodeURIComponent(appt.reservationCode)}` }
-          ]
-        }
+          parameters: [{ type: 'text' as const, text: securePathSuffix }],
+        },
       ]
 
-      // 1. Envío al cliente (vía Plantilla Oficial Meta o texto inteligente)
+      const metaComponentsV1 = [
+        {
+          type: 'body' as const,
+          parameters: [
+            { type: 'text' as const, text: clientName },
+            { type: 'text' as const, text: appt.business.company?.name?.trim() || appt.business.name.trim() },
+            { type: 'text' as const, text: branchLabelV1 },
+            { type: 'text' as const, text: formattedDate },
+            { type: 'text' as const, text: formattedTime },
+            { type: 'text' as const, text: barberName },
+            { type: 'text' as const, text: serviceDisplay },
+            { type: 'text' as const, text: totalPriceDisplay },
+            { type: 'text' as const, text: appt.reservationCode },
+          ],
+        },
+        {
+          type: 'button' as const,
+          sub_type: 'url' as const,
+          index: 0,
+          parameters: [{ type: 'text' as const, text: securePathSuffix }],
+        },
+      ]
+
+      // 1. Envío al cliente con idempotencia atómica en PostgreSQL
+      // REGLA DE ANTICIPOS: si está en HOLD sin pago verificado, NO usar plantilla de "Confirmada con éxito"
       const clientResult = await this.sendSmartMessage({
         businessId: appt.businessId,
         to: clientPhone,
-        templateName: 'barberos_confirmacion_reserva',
-        templateComponents: metaComponents,
+        templateName: resolvedTpl.templateName,
+        templateComponents: resolvedTpl.version === 'v1' ? metaComponentsV1 : metaComponentsV2,
         fallbackText: renderedBody,
         appointmentId: appt.id,
         tag: confirmationTag,
+        idempotencyKey,
+        skipTemplate: isHold,
       })
 
-      // 2. Notificación interna opcional al teléfono del negocio
+      // 2. Notificación interna opcional al teléfono del negocio (también idempotente por cita)
       if (integration.notifyBusinessOnBooking) {
         const businessPhone = this.normalizePhoneNumber(integration.phoneNumber || appt.business.phone)
         if (businessPhone && businessPhone !== clientPhone) {
@@ -693,9 +861,12 @@ ${reservationUrl}`
             await this.sendDirectMessage({
               businessId: appt.businessId,
               to: businessPhone,
-              text: businessAlertBody,
+              text: isHold
+                ? `${businessAlertBody}\n\n⏳ *Estado:* Pendiente de anticipo ($${Number(financials.depositRequired).toLocaleString('es-CO')} COP)`
+                : businessAlertBody,
               appointmentId: appt.id,
-              tag: 'BUSINESS_NEW_BOOKING_ALERT'
+              tag: 'BUSINESS_NEW_BOOKING_ALERT',
+              idempotencyKey: buildWhatsAppIdempotencyKey('BUSINESS_NEW_BOOKING_ALERT', appt.id),
             })
           } catch (err) {
             console.error('Error notificando nueva cita al negocio:', err)
@@ -725,6 +896,7 @@ ${reservationUrl}`
             include: {
               whatsAppIntegration: true,
               page: true,
+              company: { select: { name: true } },
             }
           }
         }
@@ -734,8 +906,7 @@ ${reservationUrl}`
         return { success: false, error: 'Cita no encontrada' }
       }
 
-      // Regla de oro: NO enviar recordatorios si la cita fue cancelada o completada
-      if (appt.status === 'CANCELLED' || appt.status === 'COMPLETED') {
+      if (appt.status === 'CANCELLED' || appt.status === 'COMPLETED' || appt.status === 'NO_SHOW') {
         return { success: false, error: `No se envía recordatorio para citas con estado ${appt.status}` }
       }
 
@@ -744,12 +915,10 @@ ${reservationUrl}`
         return { success: false, error: 'Flujo de recordatorios desactivado o no configurado' }
       }
 
-      // Toggle de recordatorios configurado por el dueño
       if (integration.notifyOnReminder === false) {
         return { success: true, messageId: 'skipped_by_owner_toggle' }
       }
 
-      // Respetar consentimiento del cliente
       if (appt.client && appt.client.whatsappConsent === false) {
         return { success: false, error: 'El cliente ha revocado el consentimiento para recibir mensajes por WhatsApp' }
       }
@@ -759,37 +928,44 @@ ${reservationUrl}`
         return { success: false, error: 'El cliente no tiene un teléfono válido' }
       }
 
-      // Deduplicación estricta de recordatorios para esta cita
-      const existingReminder = await prisma.whatsAppMessageLog.findFirst({
-        where: {
-          appointmentId: appt.id,
-          direction: 'OUTBOUND',
-          status: 'SENT',
-          OR: [
-            { messageBody: { contains: 'Recordatorio' } },
-            { rawPayload: { path: ['tag'], equals: 'REMINDER' } },
-            { rawPayload: { path: ['templateName'], equals: 'barberos_recordatorio_cita' } }
-          ]
-        }
+      const financials = resolveAppointmentFinancials(appt)
+      const businessTz = resolveBusinessTimeZone(appt.business.timezone)
+      const { formattedDate, formattedTime } = this.formatDateTime(new Date(appt.date), businessTz)
+      const tokenVersion = Number(financials.meta.managementTokenVersion || 1)
+
+      const securePathSuffix = buildSecureBookingManagementPathSuffix({
+        slug: appt.business.slug,
+        appointmentId: appt.id,
+        businessId: appt.businessId,
+        reservationCode: appt.reservationCode,
+        appointmentDate: new Date(appt.date),
+        tokenVersion,
+      })
+      const reservationUrl = buildSecureBookingManagementUrl({
+        slug: appt.business.slug,
+        appointmentId: appt.id,
+        businessId: appt.businessId,
+        reservationCode: appt.reservationCode,
+        appointmentDate: new Date(appt.date),
+        tokenVersion,
       })
 
-      if (existingReminder) {
-        return { success: true, messageId: 'already_reminded_deduplicated' }
-      }
-
-      const { formattedDate, formattedTime } = this.formatDateTime(new Date(appt.date))
-      const reservationUrl = getPublicPageUrl(appt.business.slug)
-      const serviceDisplay = appt.service?.name || 'Servicio Barbería'
-      const barberName = appt.barber?.name || 'Tu barbero'
-      const clientName = appt.client?.name || 'Cliente'
-      const businessName = appt.business.name
+      const serviceDisplay = financials.serviceNamesJoined || appt.service?.name || 'Servicio Barbería'
+      const barberName = (appt.barber?.name || 'Tu barbero').trim()
+      const clientName = (appt.client?.name || 'Cliente').trim()
+      const locationLabel = formatBusinessLocationLabel(appt.business.name, appt.business.company?.name)
+      const branchLabelV1 =
+        appt.business.company?.name &&
+        appt.business.company.name.trim().toLowerCase() !== appt.business.name.trim().toLowerCase()
+          ? appt.business.name.trim()
+          : 'Principal'
 
       const templateToUse = integration.reminderTemplate || DEFAULT_REMINDER_TEMPLATE
       const renderedBody = this.renderTemplate(templateToUse, {
         clientName,
         cliente: clientName,
-        businessName,
-        barberia: businessName,
+        businessName: locationLabel,
+        barberia: locationLabel,
         barberName,
         barbero: barberName,
         serviceName: serviceDisplay,
@@ -808,60 +984,94 @@ ${reservationUrl}`
         horas_antes: String(integration.reminderHoursBefore || 2)
       })
 
-      // Plantilla Oficial Meta: barberos_recordatorio_cita
-      // Variables del Body: {{1}} Cliente, {{2}} Negocio, {{3}} Sede, {{4}} Fecha, {{5}} Hora, {{6}} Barbero, {{7}} Servicio, {{8}} Código
-      // 3 Botones QUICK_REPLY:
-      // index 0: 'Sí, asistiré' -> payload: CONFIRM_{appointmentId}
-      // index 1: 'Reprogramar cita' -> payload: RESCHEDULE_{appointmentId}
-      // index 2: 'Cancelar cita' -> payload: CANCEL_{appointmentId}
-      const metaComponents = [
+      const templatesData = (integration.metaTemplatesData as Record<string, { status?: string }>) || {}
+      const resolvedTpl = resolveActiveMetaTemplateVersion(templatesData, 'reminder')
+
+      const metaComponentsV2 = [
         {
           type: 'body' as const,
           parameters: [
             { type: 'text' as const, text: clientName },
-            { type: 'text' as const, text: businessName },
-            { type: 'text' as const, text: appt.business.name },
+            { type: 'text' as const, text: locationLabel },
             { type: 'text' as const, text: formattedDate },
             { type: 'text' as const, text: formattedTime },
             { type: 'text' as const, text: barberName },
             { type: 'text' as const, text: serviceDisplay },
             { type: 'text' as const, text: appt.reservationCode },
-          ]
+          ],
         },
         {
           type: 'button' as const,
           sub_type: 'quick_reply' as const,
           index: 0,
-          parameters: [
-            { type: 'payload' as const, payload: `CONFIRM_${appt.id}` }
-          ]
+          parameters: [{ type: 'payload' as const, payload: `CONFIRM_${appt.id}` }],
         },
         {
           type: 'button' as const,
           sub_type: 'quick_reply' as const,
           index: 1,
-          parameters: [
-            { type: 'payload' as const, payload: `RESCHEDULE_${appt.id}` }
-          ]
+          parameters: [{ type: 'payload' as const, payload: `RESCHEDULE_${appt.id}` }],
         },
         {
           type: 'button' as const,
           sub_type: 'quick_reply' as const,
           index: 2,
-          parameters: [
-            { type: 'payload' as const, payload: `CANCEL_${appt.id}` }
-          ]
-        }
+          parameters: [{ type: 'payload' as const, payload: `CANCEL_${appt.id}` }],
+        },
+        {
+          type: 'button' as const,
+          sub_type: 'url' as const,
+          index: 3,
+          parameters: [{ type: 'text' as const, text: securePathSuffix }],
+        },
       ]
+
+      const metaComponentsV1 = [
+        {
+          type: 'body' as const,
+          parameters: [
+            { type: 'text' as const, text: clientName },
+            { type: 'text' as const, text: appt.business.company?.name?.trim() || appt.business.name.trim() },
+            { type: 'text' as const, text: branchLabelV1 },
+            { type: 'text' as const, text: formattedDate },
+            { type: 'text' as const, text: formattedTime },
+            { type: 'text' as const, text: barberName },
+            { type: 'text' as const, text: serviceDisplay },
+            { type: 'text' as const, text: appt.reservationCode },
+          ],
+        },
+        {
+          type: 'button' as const,
+          sub_type: 'quick_reply' as const,
+          index: 0,
+          parameters: [{ type: 'payload' as const, payload: `CONFIRM_${appt.id}` }],
+        },
+        {
+          type: 'button' as const,
+          sub_type: 'quick_reply' as const,
+          index: 1,
+          parameters: [{ type: 'payload' as const, payload: `RESCHEDULE_${appt.id}` }],
+        },
+        {
+          type: 'button' as const,
+          sub_type: 'quick_reply' as const,
+          index: 2,
+          parameters: [{ type: 'payload' as const, payload: `CANCEL_${appt.id}` }],
+        },
+      ]
+
+      // Clave única ligada al instante exacto de la cita: si reprograma, recibirá recordatorio para la nueva fecha
+      const idempotencyKey = buildWhatsAppIdempotencyKey('REMINDER', appt.id, new Date(appt.date).toISOString())
 
       return await this.sendSmartMessage({
         businessId: appt.businessId,
         to: clientPhone,
-        templateName: 'barberos_recordatorio_cita',
-        templateComponents: metaComponents,
+        templateName: resolvedTpl.templateName,
+        templateComponents: resolvedTpl.version === 'v1' ? metaComponentsV1 : metaComponentsV2,
         fallbackText: renderedBody,
         appointmentId: appt.id,
-        tag: 'REMINDER'
+        tag: 'REMINDER',
+        idempotencyKey,
       })
     } catch (err: unknown) {
       console.error('Error en sendAppointmentReminder:', err)
@@ -884,6 +1094,7 @@ ${reservationUrl}`
             include: {
               whatsAppIntegration: true,
               page: true,
+              company: { select: { name: true } },
             }
           }
         }
@@ -894,8 +1105,6 @@ ${reservationUrl}`
       }
 
       const integration = appt.business.whatsAppIntegration
-
-      // Toggle de cancelación configurado por el dueño
       if (integration.notifyOnCancellation === false) {
         return { success: true, messageId: 'skipped_by_owner_toggle' }
       }
@@ -907,70 +1116,55 @@ ${reservationUrl}`
       const clientPhone = this.normalizePhoneNumber(appt.client?.phone)
       if (!clientPhone) return { success: false, error: 'Cliente sin teléfono válido' }
 
-      // Deduplicación: no enviar cancelación duplicada
-      const existingCancelLog = await prisma.whatsAppMessageLog.findFirst({
-        where: {
-          appointmentId: appt.id,
-          direction: 'OUTBOUND',
-          status: 'SENT',
-          OR: [
-            { messageBody: { contains: 'cancelada' } },
-            { rawPayload: { path: ['tag'], equals: 'CANCELLATION' } },
-            { rawPayload: { path: ['templateName'], equals: 'barberos_cancelacion_cita' } }
-          ]
-        }
-      })
-      if (existingCancelLog) {
-        return { success: true, messageId: 'already_cancelled_deduplicated' }
-      }
-
-      const { formattedDate, formattedTime } = this.formatDateTime(new Date(appt.date))
+      const financials = resolveAppointmentFinancials(appt)
+      const businessTz = resolveBusinessTimeZone(appt.business.timezone)
+      const { formattedDate, formattedTime } = this.formatDateTime(new Date(appt.date), businessTz)
       const reservationUrl = getPublicPageUrl(appt.business.slug)
-      const clientName = appt.client?.name || 'Cliente'
-      const businessName = appt.business.name
-      const barberName = appt.barber?.name || 'tu barbero'
+      const clientName = (appt.client?.name || 'Cliente').trim()
+      const locationLabel = formatBusinessLocationLabel(appt.business.name, appt.business.company?.name)
+      const barberName = (appt.barber?.name || 'tu barbero').trim()
 
       const renderedBody = this.renderTemplate(DEFAULT_CANCELLATION_TEMPLATE, {
         clientName,
-        businessName,
+        businessName: locationLabel,
         barberName,
-        serviceName: appt.service?.name || 'Servicio',
+        serviceName: financials.serviceNamesJoined || appt.service?.name || 'Servicio',
         date: formattedDate,
         time: formattedTime,
         bookingLink: reservationUrl
       })
 
-      // Plantilla Oficial Meta: barberos_cancelacion_cita
-      // Variables del Body: {{1}} Cliente, {{2}} Negocio, {{3}} Fecha, {{4}} Hora, {{5}} Código
+      const templatesData = (integration.metaTemplatesData as Record<string, { status?: string }>) || {}
+      const resolvedTpl = resolveActiveMetaTemplateVersion(templatesData, 'cancellation')
+
       const metaComponents = [
         {
           type: 'body' as const,
           parameters: [
             { type: 'text' as const, text: clientName },
-            { type: 'text' as const, text: businessName },
+            { type: 'text' as const, text: locationLabel },
             { type: 'text' as const, text: formattedDate },
             { type: 'text' as const, text: formattedTime },
             { type: 'text' as const, text: appt.reservationCode },
-          ]
+          ],
         },
         {
           type: 'button' as const,
           sub_type: 'url' as const,
           index: 0,
-          parameters: [
-            { type: 'text' as const, text: `${appt.business.slug}?reserva=${encodeURIComponent(appt.reservationCode)}` }
-          ]
-        }
+          parameters: [{ type: 'text' as const, text: appt.business.slug }],
+        },
       ]
 
       return await this.sendSmartMessage({
         businessId: appt.businessId,
         to: clientPhone,
-        templateName: 'barberos_cancelacion_cita',
+        templateName: resolvedTpl.templateName,
         templateComponents: metaComponents,
         fallbackText: renderedBody,
         appointmentId: appt.id,
-        tag: 'CANCELLATION'
+        tag: 'CANCELLATION',
+        idempotencyKey: buildWhatsAppIdempotencyKey('CANCELLATION', appt.id),
       })
     } catch (err) {
       console.error('Error en sendAppointmentCancellation:', err)
@@ -993,6 +1187,7 @@ ${reservationUrl}`
             include: {
               whatsAppIntegration: true,
               page: true,
+              company: { select: { name: true } },
             }
           }
         }
@@ -1003,8 +1198,6 @@ ${reservationUrl}`
       }
 
       const integration = appt.business.whatsAppIntegration
-
-      // Toggle de reprogramación configurado por el dueño
       if (integration.notifyOnReschedule === false) {
         return { success: true, messageId: 'skipped_by_owner_toggle' }
       }
@@ -1016,16 +1209,37 @@ ${reservationUrl}`
       const clientPhone = this.normalizePhoneNumber(appt.client?.phone)
       if (!clientPhone) return { success: false, error: 'Cliente sin teléfono' }
 
-      const { formattedDate, formattedTime } = this.formatDateTime(new Date(newDate))
-      const reservationUrl = getPublicPageUrl(appt.business.slug)
-      const clientName = appt.client?.name || 'Cliente'
-      const businessName = appt.business.name
-      const barberName = appt.barber?.name || 'tu barbero'
-      const serviceDisplay = appt.service?.name || 'Servicio'
+      const financials = resolveAppointmentFinancials(appt)
+      const businessTz = resolveBusinessTimeZone(appt.business.timezone)
+      const targetDate = new Date(newDate)
+      const { formattedDate, formattedTime } = this.formatDateTime(targetDate, businessTz)
+      const tokenVersion = Number(financials.meta.managementTokenVersion || 1)
+
+      const securePathSuffix = buildSecureBookingManagementPathSuffix({
+        slug: appt.business.slug,
+        appointmentId: appt.id,
+        businessId: appt.businessId,
+        reservationCode: appt.reservationCode,
+        appointmentDate: targetDate,
+        tokenVersion,
+      })
+      const reservationUrl = buildSecureBookingManagementUrl({
+        slug: appt.business.slug,
+        appointmentId: appt.id,
+        businessId: appt.businessId,
+        reservationCode: appt.reservationCode,
+        appointmentDate: targetDate,
+        tokenVersion,
+      })
+
+      const clientName = (appt.client?.name || 'Cliente').trim()
+      const locationLabel = formatBusinessLocationLabel(appt.business.name, appt.business.company?.name)
+      const barberName = (appt.barber?.name || 'tu barbero').trim()
+      const serviceDisplay = financials.serviceNamesJoined || appt.service?.name || 'Servicio'
 
       const renderedBody = this.renderTemplate(DEFAULT_RESCHEDULE_TEMPLATE, {
         clientName,
-        businessName,
+        businessName: locationLabel,
         barberName,
         serviceName: serviceDisplay,
         date: formattedDate,
@@ -1034,43 +1248,97 @@ ${reservationUrl}`
         bookingLink: reservationUrl
       })
 
-      // Plantilla Oficial Meta: barberos_reprogramacion_cita
-      // Variables: {{1}} Cliente, {{2}} Negocio, {{3}} Fecha, {{4}} Hora, {{5}} Barbero, {{6}} Servicio, {{7}} Código
+      const templatesData = (integration.metaTemplatesData as Record<string, { status?: string }>) || {}
+      const resolvedTpl = resolveActiveMetaTemplateVersion(templatesData, 'reschedule')
+
       const metaComponents = [
         {
           type: 'body' as const,
           parameters: [
             { type: 'text' as const, text: clientName },
-            { type: 'text' as const, text: businessName },
+            { type: 'text' as const, text: locationLabel },
             { type: 'text' as const, text: formattedDate },
             { type: 'text' as const, text: formattedTime },
             { type: 'text' as const, text: barberName },
             { type: 'text' as const, text: serviceDisplay },
             { type: 'text' as const, text: appt.reservationCode },
-          ]
+          ],
         },
         {
           type: 'button' as const,
           sub_type: 'url' as const,
           index: 0,
-          parameters: [
-            { type: 'text' as const, text: `${appt.business.slug}?reserva=${encodeURIComponent(appt.reservationCode)}` }
-          ]
-        }
+          parameters: [{ type: 'text' as const, text: securePathSuffix }],
+        },
       ]
 
       return await this.sendSmartMessage({
         businessId: appt.businessId,
         to: clientPhone,
-        templateName: 'barberos_reprogramacion_cita',
+        templateName: resolvedTpl.templateName,
         templateComponents: metaComponents,
         fallbackText: renderedBody,
         appointmentId: appt.id,
-        tag: 'RESCHEDULE'
+        tag: 'RESCHEDULE',
+        idempotencyKey: buildWhatsAppIdempotencyKey('RESCHEDULE', appt.id, targetDate.toISOString()),
       })
     } catch (err) {
       console.error('Error en sendAppointmentRescheduled:', err)
       return { success: false, error: 'Error al enviar reprogramación' }
+    }
+  }
+
+  /**
+   * Notifica al cliente cuando un comprobante de anticipo es rechazado por la barbería
+   */
+  static async sendDepositRejectedNotification(
+    appointmentId: string,
+    rejectionReason: string,
+    cancelled: boolean
+  ): Promise<WhatsAppSendResult> {
+    try {
+      const appt = await prisma.appointment.findUnique({
+        where: { id: appointmentId },
+        include: {
+          client: true,
+          business: { include: { whatsAppIntegration: true, company: { select: { name: true } } } },
+        },
+      })
+      if (!appt || !appt.business.whatsAppIntegration?.isEnabled) {
+        return { success: false, error: 'WhatsApp desactivado' }
+      }
+      if (appt.client && appt.client.whatsappConsent === false) {
+        return { success: false, error: 'Consentimiento revocado' }
+      }
+      const clientPhone = this.normalizePhoneNumber(appt.client?.phone)
+      if (!clientPhone) return { success: false, error: 'Cliente sin teléfono válido' }
+
+      const financials = resolveAppointmentFinancials(appt)
+      const locationLabel = formatBusinessLocationLabel(appt.business.name, appt.business.company?.name)
+      const manageUrl = buildSecureBookingManagementUrl({
+        slug: appt.business.slug,
+        appointmentId: appt.id,
+        businessId: appt.businessId,
+        reservationCode: appt.reservationCode,
+        appointmentDate: new Date(appt.date),
+        tokenVersion: Number(financials.meta.managementTokenVersion || 1),
+      })
+
+      const text = cancelled
+        ? `⚠️ *Comprobante de anticipo no validado en ${locationLabel}*\n\nHola *${appt.client?.name || 'Cliente'}*, no pudimos validar el comprobante de tu reserva *${appt.reservationCode}*.\n\n📌 *Motivo:* ${rejectionReason}\n\nEl turno fue liberado. Puedes agendar una nueva cita en:\n${getPublicPageUrl(appt.business.slug)}`
+        : `⚠️ *Revisemos tu comprobante de anticipo en ${locationLabel}*\n\nHola *${appt.client?.name || 'Cliente'}*, no pudimos validar el comprobante de tu reserva *${appt.reservationCode}*.\n\n📌 *Motivo:* ${rejectionReason}\n\n📲 Por favor envía nuevamente la imagen del comprobante por este chat o súbela en tu enlace seguro:\n${manageUrl}`
+
+      return await this.sendDirectMessage({
+        businessId: appt.businessId,
+        to: clientPhone,
+        text,
+        appointmentId: appt.id,
+        tag: 'DEPOSIT_REJECTED',
+        idempotencyKey: buildWhatsAppIdempotencyKey('DEPOSIT_REJECTED', appt.id, String(Date.now())),
+      })
+    } catch (err) {
+      console.error('Error en sendDepositRejectedNotification:', err)
+      return { success: false, error: 'Error notificando rechazo de anticipo' }
     }
   }
 
@@ -1089,6 +1357,7 @@ ${reservationUrl}`
             include: {
               whatsAppIntegration: true,
               page: true,
+              company: { select: { name: true } },
             }
           }
         }
@@ -1105,24 +1374,14 @@ ${reservationUrl}`
       const clientPhone = this.normalizePhoneNumber(appt.client?.phone)
       if (!clientPhone) return { success: false, error: 'Cliente sin teléfono' }
 
-      // Deduplicación de agradecimiento
-      const existingThankYou = await prisma.whatsAppMessageLog.findFirst({
-        where: {
-          appointmentId: appt.id,
-          direction: 'OUTBOUND',
-          status: 'SENT',
-          messageBody: { contains: 'Gracias por visitarnos' }
-        }
-      })
-      if (existingThankYou) {
-        return { success: true, messageId: 'already_thanked_deduplicated' }
-      }
+      const financials = resolveAppointmentFinancials(appt)
+      const locationLabel = formatBusinessLocationLabel(appt.business.name, appt.business.company?.name)
 
       const renderedBody = this.renderTemplate(DEFAULT_THANKYOU_TEMPLATE, {
         clientName: appt.client?.name || 'Cliente',
-        businessName: appt.business.name,
+        businessName: locationLabel,
         barberName: appt.barber?.name || 'tu barbero',
-        serviceName: appt.service?.name || 'tu servicio'
+        serviceName: financials.serviceNamesJoined || appt.service?.name || 'tu servicio'
       })
 
       return await this.sendDirectMessage({
@@ -1130,7 +1389,8 @@ ${reservationUrl}`
         to: clientPhone,
         text: renderedBody,
         appointmentId: appt.id,
-        tag: 'POST_SERVICE_THANK_YOU'
+        tag: 'POST_SERVICE_THANK_YOU',
+        idempotencyKey: buildWhatsAppIdempotencyKey('THANK_YOU', appt.id),
       })
     } catch (err) {
       console.error('Error en sendPostServiceThankYou:', err)

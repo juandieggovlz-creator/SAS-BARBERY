@@ -1,15 +1,170 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { verifyAppointmentManagementToken, sanitizeTokenForLog } from '@/lib/booking/booking-token'
+import {
+  verifyAppointmentManagementToken,
+  validateTokenBindingAndRevocation,
+  evaluateManagementPermissions,
+  sanitizeTokenForLog,
+} from '@/lib/booking/booking-token'
 import { resolveAppointmentFinancials } from '@/lib/booking/booking-metadata'
-import { parseBusinessDepositConfig } from '@/lib/booking/deposit-config'
-import { resolveAppointmentCancellation, rescheduleCentralizedBooking } from '@/lib/booking/booking-engine'
-import { formatDateTimeLocalized, resolveBusinessTimeZone, DEFAULT_BUSINESS_TIMEZONE, normalizeBookingDateInput } from '@/lib/timezone'
+import { parseBusinessDepositConfig, formatPaymentMethodsSummary } from '@/lib/booking/deposit-config'
+import {
+  BookingEngineError,
+  resolveAppointmentCancellation,
+  rescheduleCentralizedBooking,
+  submitDepositProof,
+} from '@/lib/booking/booking-engine'
+import { expireStaleHoldsForBusiness } from '@/lib/sync/availability-engine'
+import {
+  formatDateTimeLocalized,
+  resolveBusinessTimeZone,
+  normalizeBookingDateInput,
+  formatBusinessLocationLabel,
+} from '@/lib/timezone'
+import { getClientIp, rateLimitDB } from '@/lib/rate-limit'
 import { WhatsAppService } from '@/lib/whatsapp/whatsapp-service'
 
+export const dynamic = 'force-dynamic'
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+  Pragma: 'no-cache',
+  'Referrer-Policy': 'no-referrer',
+  'X-Robots-Tag': 'noindex, nofollow',
+}
+
+function secureJson(data: unknown, status = 200) {
+  return NextResponse.json(data, { status, headers: SECURITY_HEADERS })
+}
+
+function maskClientName(name?: string | null): string {
+  const clean = (name || '').trim()
+  if (!clean) return 'Cliente'
+  const parts = clean.split(/\s+/)
+  if (parts.length === 1) return parts[0]
+  return `${parts[0]} ${parts[1].charAt(0).toUpperCase()}.`
+}
+
+function maskPhone(phone?: string | null): string | null {
+  if (!phone) return null
+  const digits = phone.replace(/\D/g, '')
+  if (digits.length < 6) return '***'
+  return `${digits.slice(0, 3)}****${digits.slice(-3)}`
+}
+
 /**
- * GET /api/public/b/[slug]/appointment
- * Consulta segura de detalles de reserva por token criptográfico o código de reserva verificado.
+ * Autentica y valida el enlace seguro contra el negocio (`slug`), el token HMAC,
+ * el código de reserva (si se pasa) y el estado de revocación persistente.
+ * NUNCA autoriza el acceso únicamente con el código visible de reserva.
+ */
+async function authenticateManagementRequest(params: {
+  slug: string
+  token?: string | null
+  reservationCode?: string | null
+}) {
+  const { slug, token, reservationCode } = params
+
+  // 1. Token criptográfico OBLIGATORIO (nunca basta el código visible)
+  const verification = verifyAppointmentManagementToken(token)
+  if (!verification.valid || !verification.payload) {
+    return {
+      ok: false as const,
+      status: 401,
+      error:
+        verification.error ||
+        'Este enlace no contiene un token de seguridad válido. Accede desde el enlace personalizado enviado por WhatsApp.',
+      code: verification.errorCode || 'INVALID_TOKEN',
+    }
+  }
+
+  const business = await prisma.business.findUnique({
+    where: { slug },
+    include: {
+      page: true,
+      company: { select: { name: true } },
+    },
+  })
+
+  if (!business) {
+    return {
+      ok: false as const,
+      status: 404,
+      error: 'Enlace de gestión no válido o reserva no encontrada.',
+      code: 'NOT_FOUND',
+    }
+  }
+
+  // Expirar reservas temporales vencidas antes de consultar el estado real
+  await expireStaleHoldsForBusiness(business.id).catch(() => {})
+
+  // Verificar coincidencia de tenant antes de buscar la cita
+  if (verification.payload.businessId !== business.id) {
+    console.warn('[ManageAppointment] Aislamiento multitenant bloqueó acceso cruzado:', {
+      slug,
+      tokenFingerprint: sanitizeTokenForLog(token),
+    })
+    return {
+      ok: false as const,
+      status: 403,
+      error: 'El enlace de gestión no corresponde a esta barbería.',
+      code: 'TENANT_MISMATCH',
+    }
+  }
+
+  const appointment = await prisma.appointment.findFirst({
+    where: {
+      id: verification.payload.appointmentId,
+      businessId: business.id,
+    },
+    include: {
+      client: { select: { id: true, name: true, phone: true } },
+      barber: { select: { id: true, name: true, avatar: true, specialty: true } },
+      service: { select: { id: true, name: true, price: true, duration: true } },
+      payment: { select: { id: true, status: true, amount: true, method: true, paidAt: true } },
+    },
+  })
+
+  if (!appointment) {
+    return {
+      ok: false as const,
+      status: 404,
+      error: 'Enlace de gestión no válido o reserva no encontrada.',
+      code: 'NOT_FOUND',
+    }
+  }
+
+  const binding = validateTokenBindingAndRevocation({
+    payload: verification.payload,
+    expectedBusinessId: business.id,
+    requestedReservationCode: reservationCode,
+    appointment,
+  })
+
+  if (!binding.authorized) {
+    console.warn('[ManageAppointment] Token rechazado por vinculación/revocación:', {
+      appointmentId: appointment.id,
+      reason: binding.errorCode,
+      tokenFingerprint: sanitizeTokenForLog(token),
+    })
+    return {
+      ok: false as const,
+      status: binding.statusCode || 403,
+      error: binding.error || 'No autorizado para gestionar esta reserva.',
+      code: binding.errorCode || 'FORBIDDEN',
+    }
+  }
+
+  return {
+    ok: true as const,
+    business,
+    appointment,
+    tokenPayload: verification.payload,
+  }
+}
+
+/**
+ * GET /api/public/b/[slug]/appointment?reserva=...&token=...
+ * Consulta segura de detalles de una reserva individual.
  */
 export async function GET(
   request: NextRequest,
@@ -17,107 +172,89 @@ export async function GET(
 ) {
   try {
     const { slug } = await context.params
+    const ip = getClientIp(request)
+    const rl = await rateLimitDB(`public_manage_get:${slug}:${ip}`, {
+      limit: 30,
+      windowSeconds: 60,
+    })
+
+    if (!rl.success) {
+      return secureJson(
+        { error: 'Demasiadas consultas en poco tiempo. Espera unos segundos e intenta de nuevo.' },
+        429
+      )
+    }
+
     const searchParams = request.nextUrl.searchParams
-    const reservationCode = searchParams.get('reserva')?.trim()
-    const token = searchParams.get('token')?.trim()
+    const reservationCode = searchParams.get('reserva')?.trim() || null
+    const token = searchParams.get('token')?.trim() || null
 
-    if (!reservationCode && !token) {
-      return NextResponse.json(
-        { error: 'Parámetros de consulta insuficientes. Se requiere código de reserva o token.' },
-        { status: 400 }
-      )
+    const auth = await authenticateManagementRequest({ slug, token, reservationCode })
+    if (!auth.ok) {
+      return secureJson({ error: auth.error, code: auth.code }, auth.status)
     }
 
-    const business = await prisma.business.findUnique({
-      where: { slug },
-      include: {
-        page: true,
-      },
-    })
-
-    if (!business) {
-      return NextResponse.json({ error: 'Negocio no encontrado.' }, { status: 404 })
-    }
-
-    let appointmentId: string | null = null
-
-    // 1. Si viene token, verificar autenticidad y coincidencia
-    if (token) {
-      const tokenVerification = verifyAppointmentManagementToken(token)
-      if (!tokenVerification.valid || !tokenVerification.payload) {
-        return NextResponse.json(
-          { error: tokenVerification.error || 'Token de gestión inválido o caducado.' },
-          { status: 401 }
-        )
-      }
-
-      if (tokenVerification.payload.businessId !== business.id) {
-        return NextResponse.json(
-          { error: 'El token no corresponde a esta barbería.' },
-          { status: 403 }
-        )
-      }
-
-      appointmentId = tokenVerification.payload.appointmentId
-    }
-
-    // 2. Buscar la cita en la base de datos
-    const appointment = await prisma.appointment.findFirst({
-      where: {
-        businessId: business.id,
-        ...(appointmentId
-          ? { id: appointmentId }
-          : { reservationCode: reservationCode! }),
-      },
-      include: {
-        client: true,
-        barber: true,
-        service: true,
-        payment: true,
-      },
-    })
-
-    if (!appointment) {
-      return NextResponse.json(
-        { error: 'No se encontró ninguna reserva activa con esos datos.' },
-        { status: 404 }
-      )
-    }
-
-    const businessTz = resolveBusinessTimeZone(business.page?.theme || DEFAULT_BUSINESS_TIMEZONE)
-    const { formattedDate, formattedTime } = formatDateTimeLocalized(new Date(appointment.date), businessTz)
+    const { business, appointment } = auth
+    const businessTz = resolveBusinessTimeZone(business.timezone)
+    const { formattedDate, formattedTime, isoDateStr, timeStr } = formatDateTimeLocalized(
+      new Date(appointment.date),
+      businessTz
+    )
     const financials = resolveAppointmentFinancials(appointment)
     const depositConfig = parseBusinessDepositConfig(business)
+    const permissions = evaluateManagementPermissions({
+      status: appointment.status,
+      date: new Date(appointment.date),
+      clientConfirmedAttendance: Boolean(appointment.clientConfirmedAttendance),
+      depositRequired: financials.depositRequired,
+      isDepositApproved: financials.isDepositApproved,
+      depositStatus: financials.depositStatus,
+    })
 
-    return NextResponse.json({
+    const activeBarbers = await prisma.barber.findMany({
+      where: { businessId: business.id, status: 'ACTIVE' },
+      select: { id: true, name: true, specialty: true, avatar: true },
+      orderBy: { name: 'asc' },
+    })
+
+    const locationLabel = formatBusinessLocationLabel(business.name, business.company?.name)
+
+    return secureJson({
       success: true,
       appointment: {
         id: appointment.id,
         reservationCode: appointment.reservationCode,
         status: appointment.status,
-        date: appointment.date,
+        date: appointment.date.toISOString(),
+        isoDateStr,
+        timeStr,
         formattedDate,
         formattedTime,
         timeZone: businessTz,
-        clientConfirmedAttendance: appointment.clientConfirmedAttendance,
+        clientConfirmedAttendance: Boolean(appointment.clientConfirmedAttendance),
+        confirmedAt: appointment.confirmedViaWhatsAppAt
+          ? appointment.confirmedViaWhatsAppAt.toISOString()
+          : null,
         client: {
-          name: appointment.client?.name || 'Cliente',
-          phoneMasked: appointment.client?.phone
-            ? appointment.client.phone.replace(/(\d{3})\d+(\d{4})/, '$1****$2')
-            : null,
+          displayName: maskClientName(appointment.client?.name),
+          phoneMasked: maskPhone(appointment.client?.phone),
         },
         barber: {
-          id: appointment.barber?.id,
-          name: appointment.barber?.name || 'Cualquier profesional',
+          id: appointment.barber?.id || null,
+          name: appointment.barber?.name || 'Profesional asignado',
+          avatar: appointment.barber?.avatar || null,
         },
-        services: financials.services || [
-          {
-            id: appointment.serviceId,
-            name: appointment.service?.name || 'Servicio',
-            price: Number(appointment.service?.price || 0),
-            duration: appointment.service?.duration || 30,
-          },
-        ],
+        services:
+          financials.services && financials.services.length > 0
+            ? financials.services
+            : [
+                {
+                  id: appointment.serviceId,
+                  name: appointment.service?.name || 'Servicio',
+                  price: Number(appointment.service?.price || 0),
+                  duration: appointment.service?.duration || 30,
+                },
+              ],
         serviceNamesJoined: financials.serviceNamesJoined,
         totalPrice: financials.totalPrice,
         totalDuration: financials.totalDuration,
@@ -129,39 +266,48 @@ export async function GET(
           isDepositApproved: financials.isDepositApproved,
           holdExpiresAt: financials.holdExpiresAt,
           proofSubmittedAt: financials.proofSubmittedAt,
-          proofUrl: financials.proofUrl,
+          rejectionReason: financials.meta.rejectionReason || null,
+          hasProof: Boolean(financials.proofUrl),
         },
-        depositInstructions: business.depositInstructions,
+        depositInstructions: business.depositInstructions || null,
+        paymentMethodsSummary: depositConfig.depositEnabled
+          ? formatPaymentMethodsSummary(depositConfig)
+          : null,
+        cancellationPolicy:
+          depositConfig.paymentMethods.cancellationPolicy ||
+          'Puedes reprogramar con al menos 1 hora de anticipación o cancelar desde este portal.',
+        permissions,
       },
       business: {
         id: business.id,
         name: business.name,
+        locationLabel,
         slug: business.slug,
-        phone: business.phone,
-        address: business.address,
-        logo: business.logo,
+        timezone: businessTz,
+        whatsapp: business.page?.whatsapp || business.phone || null,
+        address: business.address || null,
+        logo: business.logo || null,
+        barbers: activeBarbers,
         colors: {
-          primary: business.page?.primaryColor || '#000000',
+          primary: business.page?.primaryColor || '#09090b',
           secondary: business.page?.secondaryColor || '#ffffff',
           accent: business.page?.accentColor || '#d4af37',
         },
       },
     })
-  } catch (err: any) {
-    console.error('Error en GET /api/public/b/[slug]/appointment:', err)
-    return NextResponse.json(
-      { error: 'Error interno consultando la reserva.' },
-      { status: 500 }
-    )
+  } catch (err: unknown) {
+    console.error('[GET /api/public/b/[slug]/appointment] Error:', err)
+    return secureJson({ error: 'Error interno consultando la reserva.' }, 500)
   }
 }
 
 /**
  * POST /api/public/b/[slug]/appointment
- * Acciones directas de autogestión de reserva:
- * - CONFIRM_ATTENDANCE: Confirmar asistencia
- * - RESCHEDULE: Reprogramar cita
- * - CANCEL: Cancelar cita
+ * Acciones de autogestión autorizadas exclusivamente con token criptográfico válido:
+ * - CONFIRM_ATTENDANCE
+ * - RESCHEDULE (requiere `confirmed: true` y `newDate`)
+ * - CANCEL (requiere `confirmed: true`)
+ * - SUBMIT_DEPOSIT_PROOF (requiere `proofUrl`, nunca aprueba automáticamente el pago)
  */
 export async function POST(
   request: NextRequest,
@@ -169,129 +315,308 @@ export async function POST(
 ) {
   try {
     const { slug } = await context.params
-    const body = await request.json()
-    const { action, reservationCode, token, newDate, newBarberId, reason } = body
+    const ip = getClientIp(request)
+    const rl = await rateLimitDB(`public_manage_post:${slug}:${ip}`, {
+      limit: 10,
+      windowSeconds: 60,
+    })
 
-    if (!action || (!reservationCode && !token)) {
-      return NextResponse.json(
-        { error: 'Datos insuficientes para procesar la acción.' },
-        { status: 400 }
+    if (!rl.success) {
+      return secureJson(
+        { error: 'Has realizado demasiadas solicitudes seguidas. Intenta nuevamente en un minuto.' },
+        429
       )
     }
 
-    const business = await prisma.business.findUnique({
-      where: { slug },
-      include: { page: true },
-    })
-
-    if (!business) {
-      return NextResponse.json({ error: 'Negocio no encontrado.' }, { status: 404 })
+    const body = await request.json().catch(() => null)
+    if (!body || typeof body !== 'object') {
+      return secureJson({ error: 'Solicitud inválida.' }, 400)
     }
 
-    // Validación estricta de autorización por token si está presente
-    let verifiedAppointmentId: string | null = null
-    if (token) {
-      const v = verifyAppointmentManagementToken(token)
-      if (!v.valid || !v.payload || v.payload.businessId !== business.id) {
-        return NextResponse.json(
-          { error: 'Token de gestión no válido o expirado.' },
-          { status: 401 }
+    const {
+      action,
+      reservationCode,
+      token,
+      confirmed,
+      newDate,
+      newBarberId,
+      reason,
+      proofUrl,
+      depositChannelLabel,
+      proofReference,
+    } = body as Record<string, unknown>
+
+    if (typeof action !== 'string' || !action) {
+      return secureJson({ error: 'Acción no especificada.' }, 400)
+    }
+
+    const auth = await authenticateManagementRequest({
+      slug,
+      token: typeof token === 'string' ? token : null,
+      reservationCode: typeof reservationCode === 'string' ? reservationCode : null,
+    })
+
+    if (!auth.ok) {
+      return secureJson({ error: auth.error, code: auth.code }, auth.status)
+    }
+
+    const { business, appointment } = auth
+    const businessTz = resolveBusinessTimeZone(business.timezone)
+    const financials = resolveAppointmentFinancials(appointment)
+    const permissions = evaluateManagementPermissions({
+      status: appointment.status,
+      date: new Date(appointment.date),
+      clientConfirmedAttendance: Boolean(appointment.clientConfirmedAttendance),
+      depositRequired: financials.depositRequired,
+      isDepositApproved: financials.isDepositApproved,
+      depositStatus: financials.depositStatus,
+    })
+
+    // ── ACCIÓN 1: Confirmar asistencia ──
+    if (action === 'CONFIRM_ATTENDANCE') {
+      if (appointment.clientConfirmedAttendance) {
+        return secureJson({
+          success: true,
+          idempotent: true,
+          message: 'Tu asistencia ya estaba confirmada.',
+        })
+      }
+
+      if (!permissions.canConfirmAttendance) {
+        return secureJson(
+          { error: 'No es posible confirmar asistencia para esta reserva en su estado actual.' },
+          409
         )
       }
-      verifiedAppointmentId = v.payload.appointmentId
-    }
 
-    const appointment = await prisma.appointment.findFirst({
-      where: {
-        businessId: business.id,
-        ...(verifiedAppointmentId
-          ? { id: verifiedAppointmentId }
-          : { reservationCode }),
-      },
-      include: { client: true, barber: true, service: true },
-    })
-
-    if (!appointment) {
-      return NextResponse.json({ error: 'Cita no encontrada.' }, { status: 404 })
-    }
-
-    // ACCIÓN 1: Confirmar asistencia
-    if (action === 'CONFIRM_ATTENDANCE') {
       const updated = await prisma.appointment.update({
         where: { id: appointment.id },
         data: {
+          status: 'CONFIRMED',
           clientConfirmedAttendance: true,
           confirmedViaWhatsAppAt: new Date(),
         },
+        select: { id: true, status: true, clientConfirmedAttendance: true },
       })
-      return NextResponse.json({
+
+      return secureJson({
         success: true,
-        message: '¡Asistencia confirmada exitosamente! Te esperamos puntualmente.',
+        message: '¡Asistencia confirmada con éxito! Te esperamos puntualmente.',
         appointment: updated,
       })
     }
 
-    // ACCIÓN 2: Reprogramar cita
+    // ── ACCIÓN 2: Reprogramar cita ──
     if (action === 'RESCHEDULE') {
-      if (!newDate) {
-        return NextResponse.json(
-          { error: 'Debe especificar la nueva fecha y hora para la reprogramación.' },
-          { status: 400 }
+      if (confirmed !== true) {
+        return secureJson(
+          { error: 'Debes confirmar explícitamente la reprogramación de tu cita.' },
+          400
         )
       }
 
-      const businessTz = resolveBusinessTimeZone(business.page?.theme || DEFAULT_BUSINESS_TIMEZONE)
-      const parsedNewDate = normalizeBookingDateInput(newDate, businessTz)
+      if (!permissions.canReschedule) {
+        return secureJson(
+          { error: permissions.rescheduleBlockedReason || 'Esta cita no se puede reprogramar.' },
+          409
+        )
+      }
 
+      if (typeof newDate !== 'string' || !newDate.trim()) {
+        return secureJson(
+          { error: 'Debes seleccionar la nueva fecha y hora disponibles.' },
+          400
+        )
+      }
+
+      const parsedNewDate = normalizeBookingDateInput(newDate, businessTz)
+      if (isNaN(parsedNewDate.getTime())) {
+        return secureJson({ error: 'La nueva fecha u hora seleccionada no es válida.' }, 400)
+      }
+
+      const serviceIds =
+        financials.services && financials.services.length > 0
+          ? financials.services.map((s) => s.id)
+          : [appointment.serviceId]
+
+      // rescheduleCentralizedBooking verifica disponibilidad en tiempo real y conserva la cita original si falla
       const rescheduled = await rescheduleCentralizedBooking({
         appointmentId: appointment.id,
         businessId: business.id,
         newDate: parsedNewDate,
-        newBarberId: newBarberId || appointment.barberId,
+        newBarberId:
+          typeof newBarberId === 'string' && newBarberId.trim()
+            ? newBarberId.trim()
+            : appointment.barberId,
+        newServiceId: serviceIds[0],
+        newServiceIds: serviceIds,
       })
 
-      // Enviar notificación automática si WhatsApp está configurado
-      WhatsAppService.sendAppointmentRescheduled(rescheduled.id, parsedNewDate).catch(() => {})
+      // Notificación sincrónica controlada por idempotencia persistente (Web Push + WhatsApp)
+      try {
+        const { dispatchAppointmentNotification } = await import('@/lib/push-dispatcher')
+        await dispatchAppointmentNotification({
+          eventType: 'APPOINTMENT_RESCHEDULED',
+          appointmentId: rescheduled.id,
+          businessId: business.id,
+          barberId: rescheduled.barberId,
+          clientName: appointment.client?.name,
+          serviceName: financials.serviceNamesJoined || appointment.service?.name,
+          rescheduledTo: parsedNewDate,
+        })
+      } catch {
+        // No bloquear respuesta si push falla
+      }
 
-      return NextResponse.json({
+      try {
+        await WhatsAppService.sendAppointmentRescheduled(rescheduled.id, parsedNewDate)
+      } catch (waErr) {
+        console.warn('[ManageAppointment] Error enviando notificación WhatsApp de reprogramación:', waErr)
+      }
+
+      const { formattedDate, formattedTime } = formatDateTimeLocalized(parsedNewDate, businessTz)
+
+      return secureJson({
         success: true,
-        message: '¡Tu cita ha sido reprogramada con éxito!',
-        appointment: rescheduled,
+        message: `¡Tu cita fue reprogramada para el ${formattedDate} a las ${formattedTime}!`,
+        appointment: {
+          id: rescheduled.id,
+          date: rescheduled.date.toISOString(),
+          formattedDate,
+          formattedTime,
+          status: rescheduled.status,
+        },
       })
     }
 
-    // ACCIÓN 3: Cancelar cita
+    // ── ACCIÓN 3: Cancelar cita ──
     if (action === 'CANCEL') {
-      const financials = resolveAppointmentFinancials(appointment)
+      if (confirmed !== true) {
+        return secureJson(
+          { error: 'Debes confirmar explícitamente la cancelación de tu cita.' },
+          400
+        )
+      }
+
+      if (!permissions.canCancel) {
+        return secureJson(
+          { error: permissions.cancelBlockedReason || 'Esta cita no se puede cancelar.' },
+          409
+        )
+      }
+
       const resolutionType = financials.isDepositApproved
         ? 'PENDING_RESOLUTION'
         : 'NO_PAYMENT_CANCEL'
+
+      const cleanReason =
+        typeof reason === 'string' && reason.trim()
+          ? reason.trim().slice(0, 240)
+          : 'Cancelada por el cliente desde el portal de autogestión web'
 
       const cancelResult = await resolveAppointmentCancellation({
         appointmentId: appointment.id,
         businessId: business.id,
         resolutionType,
-        reason: reason || 'Cancelada por el cliente desde el portal de autogestión web',
+        reason: cleanReason,
         verifiedByUserId: appointment.clientId || 'client_public_portal',
-        verifiedByName: appointment.client?.name || 'Cliente Web',
+        verifiedByName: maskClientName(appointment.client?.name),
       })
 
-      // Enviar notificación automática de cancelación
-      WhatsAppService.sendAppointmentCancellation(appointment.id).catch(() => {})
+      try {
+        const { dispatchAppointmentNotification } = await import('@/lib/push-dispatcher')
+        await dispatchAppointmentNotification({
+          eventType: 'APPOINTMENT_CANCELLED',
+          appointmentId: appointment.id,
+          businessId: business.id,
+          barberId: appointment.barberId,
+          clientName: appointment.client?.name,
+          serviceName: financials.serviceNamesJoined || appointment.service?.name,
+        })
+      } catch {
+        // No bloquear respuesta
+      }
 
-      return NextResponse.json({
+      try {
+        await WhatsAppService.sendAppointmentCancellation(appointment.id)
+      } catch (waErr) {
+        console.warn('[ManageAppointment] Error enviando notificación WhatsApp de cancelación:', waErr)
+      }
+
+      return secureJson({
         success: true,
-        message: 'Tu cita ha sido cancelada correctamente.',
-        appointment: cancelResult.appointment,
+        message: financials.isDepositApproved
+          ? 'Tu cita fue cancelada. La barbería revisará la resolución de tu anticipo según sus políticas.'
+          : 'Tu cita ha sido cancelada correctamente y el horario quedó liberado.',
+        appointment: {
+          id: cancelResult.appointment.id,
+          status: cancelResult.appointment.status,
+        },
       })
     }
 
-    return NextResponse.json({ error: 'Acción no soportada.' }, { status: 400 })
-  } catch (err: any) {
-    console.error('Error en POST /api/public/b/[slug]/appointment:', err)
-    return NextResponse.json(
-      { error: err.message || 'Error procesando la solicitud.' },
-      { status: 500 }
+    // ── ACCIÓN 4: Adjuntar comprobante de anticipo (nunca aprueba automáticamente) ──
+    if (action === 'SUBMIT_DEPOSIT_PROOF') {
+      if (!permissions.canSubmitDepositProof) {
+        return secureJson(
+          { error: 'Esta reserva no requiere o ya no admite envío de comprobante de anticipo.' },
+          409
+        )
+      }
+
+      if (typeof proofUrl !== 'string' || !proofUrl.trim()) {
+        return secureJson({ error: 'Debes adjuntar una imagen válida del comprobante.' }, 400)
+      }
+
+      const proofRes = await submitDepositProof({
+        appointmentId: appointment.id,
+        businessId: business.id,
+        proofUrl,
+        depositChannelLabel:
+          typeof depositChannelLabel === 'string' ? depositChannelLabel.trim().slice(0, 60) : null,
+        proofReference:
+          typeof proofReference === 'string' ? proofReference.trim().slice(0, 80) : null,
+      })
+
+      // Notificar al propietario/admin en el dashboard para verificación manual
+      try {
+        const managers = await prisma.user.findMany({
+          where: { businessId: business.id, role: { in: ['OWNER', 'BRANCH_ADMIN'] } },
+          select: { id: true },
+        })
+        if (managers.length > 0) {
+          await prisma.appNotification.createMany({
+            data: managers.map((u) => ({
+              userId: u.id,
+              businessId: business.id,
+              appointmentId: appointment.id,
+              type: 'APPOINTMENT_STATUS_CHANGED',
+              title: 'Comprobante de anticipo recibido',
+              message: `${appointment.client?.name || 'Cliente'} subió un comprobante para la cita #${appointment.reservationCode}. Pendiente de verificación manual.`,
+            })),
+          })
+        }
+      } catch {
+        // Silencioso
+      }
+
+      return secureJson({
+        success: true,
+        message:
+          'Comprobante recibido. Tu pago quedó en verificación manual por la barbería; recibirás la confirmación definitiva al ser validado.',
+        depositStatus: proofRes.financials.depositStatus,
+      })
+    }
+
+    return secureJson({ error: 'Acción no soportada.' }, 400)
+  } catch (err: unknown) {
+    if (err instanceof BookingEngineError) {
+      return secureJson({ error: err.message, code: err.code }, err.statusCode)
+    }
+    console.error('[POST /api/public/b/[slug]/appointment] Error:', err)
+    return secureJson(
+      { error: 'Error interno procesando la solicitud.' },
+      500
     )
   }
 }

@@ -95,14 +95,13 @@ export async function POST(request: Request) {
       skipPastDateCheck: true,
     })
 
-    // Disparo asíncrono de confirmación de WhatsApp
-    import('@/lib/whatsapp/whatsapp-service')
-      .then(({ WhatsAppService }) => {
-        WhatsAppService.sendAppointmentConfirmation(appointment.id).catch((err) => {
-          console.error('Error enviando confirmación de WhatsApp:', err)
-        })
-      })
-      .catch(() => {})
+    // Envío confiable de confirmación de WhatsApp antes de finalizar la petición serverless (con idempotencia atómica)
+    try {
+      const { WhatsAppService } = await import('@/lib/whatsapp/whatsapp-service')
+      await WhatsAppService.sendAppointmentConfirmation(appointment.id)
+    } catch (err) {
+      console.error('Error enviando confirmación de WhatsApp:', err)
+    }
 
     return NextResponse.json(
       {
