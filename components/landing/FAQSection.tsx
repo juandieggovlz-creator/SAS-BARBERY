@@ -7,7 +7,7 @@ import { Plus, Minus, HelpCircle, Sparkles } from 'lucide-react'
 const faqs = [
   {
     q: '¿Mis clientes necesitan descargar alguna app para reservar?',
-    a: 'No. Tus clientes no tienen que descargar nada de la App Store ni Play Store ni crear contraseñas. Acceden a tu enlace oficial (ej. barberos.app/b/tu-barberia) directamente desde su celular o computador, eligen barbero y hora en 3 clics y reciben confirmación instantánea.'
+    a: 'No. Tus clientes no tienen que descargar nada de la App Store ni Play Store ni crear contraseñas. Abren el enlace de tu barbería desde su celular o computador, eligen servicio, barbero y hora, y consultan el estado de la reserva en pantalla.'
   },
   {
     q: '¿Mis barberos pueden ver las ganancias de la barbería o las citas de otros?',
@@ -27,7 +27,7 @@ const faqs = [
   },
   {
     q: '¿Cómo funciona la prueba gratuita de 1 mes (30 días)? ¿Me cobrarán automáticamente?',
-    a: 'Al registrar tu barbería recibes 1 mes completo (30 días) de acceso gratuito a todas las herramientas. Al finalizar el periodo de prueba tú decides si deseas contratar uno de los planes; si decides no continuar, tu cuenta simplemente se pausa sin cobros sorpresa.'
+    a: 'Al registrar tu barbería recibes 1 mes completo (30 días) para probar la agenda, las reservas web y la gestión de tu barbería. Al finalizar el periodo de prueba tú decides si deseas contratar uno de los planes; si decides no continuar, las reservas web se pausan y conservas el acceso al modo manual sin cobros automáticos.'
   }
 ]
 

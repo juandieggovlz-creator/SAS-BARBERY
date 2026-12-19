@@ -16,7 +16,7 @@ export default function IntegrationsPage() {
           <div>
             <div className="flex items-center gap-2 mb-1">
               <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                Canal Oficial
+                Acceso limitado
               </span>
               <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400">
                 Sistema de Conexión
@@ -26,7 +26,7 @@ export default function IntegrationsPage() {
               Conexión WhatsApp & Meta API
             </h1>
             <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mt-1 max-w-xl">
-              Configura el canal de WhatsApp de tu barbería para reservas interactivas 24/7, recordatorios automáticos y notificaciones a clientes.
+              La automatización de WhatsApp está en pruebas y no se ofrece en las membresías. Las reservas web y los enlaces de contacto manual no requieren esta conexión.
             </p>
           </div>
         </div>

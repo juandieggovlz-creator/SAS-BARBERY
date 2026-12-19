@@ -46,7 +46,7 @@ const comparisons = [
   },
   {
     problemIcon: MessageSquareOff,
-    problemTitle: 'Esclavitud y clientes perdidos por WhatsApp',
+    problemTitle: 'Demasiado tiempo respondiendo por WhatsApp',
     problemDesc: 'Horas respondiendo "¿A qué hora tienes turno?" a las 11 PM, demoras en contestar y clientes desesperados que terminan yéndose a otra barbería.',
     solutionIcon: Bot,
     solutionTitle: 'Autoservicio web de reservas autogenerado',
@@ -57,8 +57,8 @@ const comparisons = [
     problemTitle: 'Cero seguimiento a clientes ni historial',
     problemDesc: 'No sabes cuándo fue el último corte de un cliente, cuál estilo prefiere ni tienes cómo avisarle cuando lleva semanas sin visitar tu negocio.',
     solutionIcon: UserCheck,
-    solutionTitle: 'Ficha digital VIP y fidelización automatizada',
-    solutionDesc: 'Directorio completo con historial de visitas, fotos del corte, teléfono con acceso directo a WhatsApp y recordatorios automáticos de retorno.'
+    solutionTitle: 'Historial y contacto directo',
+    solutionDesc: 'Consulta el historial de visitas y las fotos del corte. Si necesitas hablar con el cliente, abre la conversación en WhatsApp.'
   }
 ]
 

@@ -23,6 +23,10 @@ export async function GET(
 
     const businessInclude = {
       page: true,
+      // Only use state flags; never load credentials for the public booking page.
+      whatsAppIntegration: {
+        select: { isEnabled: true, connectionStatus: true, provider: true, notifyOnConfirmation: true }
+      },
       company: {
         select: {
           id: true,
@@ -112,7 +116,7 @@ export async function GET(
         console.warn('[Public Business API] Fallback en getEffectiveSubscription:', subErr)
         return {
           tier: business.status === 'TRIAL' ? 'TRIAL' : 'ACTIVE',
-          permissions: { canUsePublicBooking: ['ACTIVE', 'TRIAL'].includes(business.status) },
+          permissions: { canUseWhatsApp: false, canUsePublicBooking: ['ACTIVE', 'TRIAL'].includes(business.status) },
           isSandbox: false,
           isSuspended: ['SUSPENDED', 'CANCELLED'].includes(business.status),
           statusLabel: business.status,
@@ -132,9 +136,18 @@ export async function GET(
       }),
     ])
 
+    const { whatsAppIntegration, ...publicBusiness } = business
+    const canOfferWhatsApp = Boolean(
+      effectiveSub.permissions.canUseWhatsApp &&
+      whatsAppIntegration?.isEnabled &&
+      whatsAppIntegration.connectionStatus === 'CONNECTED' &&
+      whatsAppIntegration.provider === 'META' &&
+      whatsAppIntegration.notifyOnConfirmation
+    )
     return NextResponse.json(
       {
-        ...business,
+        ...publicBusiness,
+        canOfferWhatsApp,
         effectiveSubscription: {
           tier: effectiveSub.tier,
           canUsePublicBooking: effectiveSub.permissions.canUsePublicBooking,

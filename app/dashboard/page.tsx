@@ -612,7 +612,7 @@ export default function OwnerDashboardPage() {
                 <AlertCircle size={16} className="text-amber-600 dark:text-amber-400 shrink-0" />
               )}
               <h3 className="text-xs font-black uppercase tracking-widest text-zinc-800 dark:text-zinc-100">
-                Preparación operativa de reservas (Web y WhatsApp)
+                Disponibilidad de reservas web
               </h3>
             </div>
             <span

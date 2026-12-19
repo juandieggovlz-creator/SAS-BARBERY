@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { listedPlanFeatures } from '@/lib/listed-plan-features'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { recordAuditLog } from '@/lib/audit'
@@ -76,7 +77,7 @@ export async function GET() {
           name: business.plan.name,
           slug: business.plan.slug,
           price: Number(business.plan.price),
-          features: Array.isArray(business.plan.features) ? business.plan.features : [],
+          features: listedPlanFeatures(business.plan.features),
           maxBarbers: business.plan.maxBarbers,
           maxClients: business.plan.maxClients,
           maxAppointments: business.plan.maxAppointments
@@ -109,7 +110,7 @@ export async function GET() {
         maxBarbers: p.maxBarbers,
         maxClients: p.maxClients,
         maxAppointments: p.maxAppointments,
-        features: Array.isArray(p.features) ? p.features : [],
+        features: listedPlanFeatures(p.features),
         isPopular: p.isPopular
       })),
       allPlans: allPlans.map(p => ({
@@ -121,7 +122,7 @@ export async function GET() {
         maxBarbers: p.maxBarbers,
         maxClients: p.maxClients,
         maxAppointments: p.maxAppointments,
-        features: Array.isArray(p.features) ? p.features : [],
+        features: listedPlanFeatures(p.features),
         allowsMultiBranch: p.allowsMultiBranch,
         includedBranches: p.includedBranches,
         isPublic: p.isPublic

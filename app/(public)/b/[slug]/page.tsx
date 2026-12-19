@@ -527,7 +527,7 @@ export default function PublicBusinessPage() {
         date: fullDateTime,
         clientName: clientName.trim(),
         clientPhone: clientPhone.trim(),
-        whatsappConsent,
+        whatsappConsent: data?.canOfferWhatsApp === true ? whatsappConsent : undefined,
       }
 
       const res = await fetch('/api/public/appointments', {
@@ -2074,7 +2074,7 @@ export default function PublicBusinessPage() {
             onChangeClientName={(val) => setClientName(val)}
             onChangeClientPhone={(val) => setClientPhone(val)}
             whatsappConsent={whatsappConsent}
-            onChangeWhatsappConsent={(val) => setWhatsappConsent(val)}
+            onChangeWhatsappConsent={data?.canOfferWhatsApp === true ? setWhatsappConsent : undefined}
             onSubmitBooking={handleCreateAppointment}
             onResetBooking={() => {
               setBookingSuccess(null)

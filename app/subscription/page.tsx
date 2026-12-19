@@ -231,6 +231,12 @@ export default function SubscriptionPage() {
   const { business, daysRemaining, isExpired, isTrial, isSandbox, pendingRequest, plans, recentSubscriptions } = data
   const effective = data.effectiveSub
   const currentPlan = business.plan
+  // No anunciar precios ni cupos que no coincidan con el catálogo público.
+  const basicPlan = plans.find(p => p.slug === 'plan-basico')
+  const proPlan = plans.find(p => p.slug === 'plan-profesional')
+  const premiumPlan = plans.find(p => p.slug === 'plan-premium')
+  const monthlyLabel = (plan?: PlanInfo) => plan ? formatCOP(plan.price) + '/mes' : 'No disponible'
+  const capacityLabel = (plan?: PlanInfo) => plan ? 'Hasta ' + plan.maxBarbers : '—'
 
   const startDate = new Date(business.createdAt)
   const endDate = isTrial
@@ -245,19 +251,7 @@ export default function SubscriptionPage() {
     return 1
   }
 
-  const getCycleDiscount = () => {
-    if (billingCycle === 'QUARTERLY') return 0.05
-    if (billingCycle === 'BIANNUAL') return 0.10
-    if (billingCycle === 'YEARLY') return 0.15
-    return 0
-  }
-
-  const calculateTotal = (basePrice: number) => {
-    const mult = getCycleMultiplier()
-    const disc = getCycleDiscount()
-    const raw = basePrice * mult
-    return Math.round(raw * (1 - disc))
-  }
+  const calculateTotal = (basePrice: number) => basePrice * getCycleMultiplier()
 
   return (
     <div className="space-y-8 max-w-6xl mx-auto pb-16" style={{ fontFamily: "'Inter', sans-serif" }}>
@@ -325,7 +319,7 @@ export default function SubscriptionPage() {
                 Operando en Modo Sandbox (Operación Manual Gratuita)
               </h3>
               <p className="text-xs text-zinc-600 dark:text-zinc-300 max-w-2xl leading-relaxed">
-                Tu periodo comercial o prueba ha finalizado. <strong>Tus datos, citas, clientes e historial siguen 100% protegidos.</strong> Puedes seguir gestionando tu agenda interna manualmente con 1 barbero activo. Para reactivar reservas públicas online, WhatsApp y reportes avanzados, solicita un plan oficial.
+                Tu periodo comercial o prueba ha finalizado. <strong>Tus datos, citas, clientes e historial siguen 100% protegidos.</strong> Puedes seguir gestionando tu agenda interna manualmente con 1 barbero activo. Para reactivar reservas públicas en línea y reportes avanzados, solicita un plan oficial.
               </p>
             </div>
           </div>
@@ -390,7 +384,7 @@ export default function SubscriptionPage() {
               </h2>
               <p className="text-xs sm:text-sm text-zinc-400 mt-1">
                 {isTrial
-                  ? 'Tienes habilitadas absolutamente todas las funciones avanzadas de BarberOS a full sin restricciones.'
+                  ? 'Durante la prueba puedes gestionar tu agenda, recibir reservas web y explorar las herramientas de administración.'
                   : isSandbox
                   ? 'Operación interna manual activa. Reservas públicas online pausadas.'
                   : 'Tu barbería está operando con su plan comercial asignado.'}
@@ -530,15 +524,15 @@ export default function SubscriptionPage() {
                     </th>
                     <th className="py-3 px-4 font-bold text-center">
                       <span className="block text-zinc-900 dark:text-white font-black">Básico</span>
-                      <span className="text-[10px] text-zinc-500 font-mono">$69.900/mes</span>
+                      <span className="text-[10px] text-zinc-500 font-mono">{monthlyLabel(basicPlan)}</span>
                     </th>
                     <th className="py-3 px-4 font-bold text-center bg-amber-500/5 border-x border-amber-500/20">
                       <span className="block text-amber-600 dark:text-amber-400 font-black">Profesional</span>
-                      <span className="text-[10px] text-zinc-500 font-mono">$119.900/mes</span>
+                      <span className="text-[10px] text-zinc-500 font-mono">{monthlyLabel(proPlan)}</span>
                     </th>
                     <th className="py-3 px-4 font-bold text-center">
                       <span className="block text-zinc-900 dark:text-white font-black">Premium VIP</span>
-                      <span className="text-[10px] text-zinc-500 font-mono">$169.900/mes</span>
+                      <span className="text-[10px] text-zinc-500 font-mono">{monthlyLabel(premiumPlan)}</span>
                     </th>
                   </tr>
                 </thead>
@@ -553,9 +547,9 @@ export default function SubscriptionPage() {
                   <tr>
                     <td className="py-3 px-4 font-semibold">Barberos Activos Permitidos</td>
                     <td className="py-3 px-4 text-center font-mono font-bold">1 barbero</td>
-                    <td className="py-3 px-4 text-center font-mono font-bold">Hasta 3</td>
-                    <td className="py-3 px-4 text-center font-mono font-bold bg-amber-500/5 border-x border-amber-500/20">Hasta 10</td>
-                    <td className="py-3 px-4 text-center font-mono font-bold text-amber-500">Hasta 30</td>
+                    <td className="py-3 px-4 text-center font-mono font-bold">{capacityLabel(basicPlan)}</td>
+                    <td className="py-3 px-4 text-center font-mono font-bold bg-amber-500/5 border-x border-amber-500/20">{capacityLabel(proPlan)}</td>
+                    <td className="py-3 px-4 text-center font-mono font-bold text-amber-500">{capacityLabel(premiumPlan)}</td>
                   </tr>
                   <tr>
                     <td className="py-3 px-4 font-semibold">Agenda Interna y Clientes</td>
@@ -568,13 +562,6 @@ export default function SubscriptionPage() {
                     <td className="py-3 px-4 font-semibold">Página Web y Reservas Públicas 24/7</td>
                     <td className="py-3 px-4 text-center text-zinc-400"><X size={14} className="text-zinc-400 mx-auto" /> (Pausada)</td>
                     <td className="py-3 px-4 text-center"><Check size={14} className="text-emerald-500 mx-auto" /></td>
-                    <td className="py-3 px-4 text-center bg-amber-500/5 border-x border-amber-500/20"><Check size={14} className="text-emerald-500 mx-auto" /></td>
-                    <td className="py-3 px-4 text-center"><Check size={14} className="text-emerald-500 mx-auto" /></td>
-                  </tr>
-                  <tr>
-                    <td className="py-3 px-4 font-semibold">WhatsApp Cloud API Automatizado</td>
-                    <td className="py-3 px-4 text-center text-zinc-400"><X size={14} className="text-zinc-400 mx-auto" /></td>
-                    <td className="py-3 px-4 text-center text-zinc-400"><X size={14} className="text-zinc-400 mx-auto" /></td>
                     <td className="py-3 px-4 text-center bg-amber-500/5 border-x border-amber-500/20"><Check size={14} className="text-emerald-500 mx-auto" /></td>
                     <td className="py-3 px-4 text-center"><Check size={14} className="text-emerald-500 mx-auto" /></td>
                   </tr>
@@ -777,9 +764,9 @@ export default function SubscriptionPage() {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {[
                     { id: 'MONTHLY', label: '1 Mes', desc: 'Tarifa mensual' },
-                    { id: 'QUARTERLY', label: '3 Meses', desc: '5% Descuento' },
-                    { id: 'BIANNUAL', label: '6 Meses', desc: '10% Descuento' },
-                    { id: 'YEARLY', label: '1 Año', desc: '15% Descuento' }
+                    { id: 'QUARTERLY', label: '3 Meses', desc: 'Pago trimestral' },
+                    { id: 'BIANNUAL', label: '6 Meses', desc: 'Pago semestral' },
+                    { id: 'YEARLY', label: '1 Año', desc: 'Pago anual' }
                   ].map((cycle) => (
                     <button
                       key={cycle.id}

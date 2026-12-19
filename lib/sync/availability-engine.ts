@@ -924,7 +924,7 @@ export async function evaluateBusinessBookingReadiness(
       title: 'Reservas públicas deshabilitadas por estado de cuenta',
       description:
         commercialCheck.reason ||
-        'Activa o renueva tu suscripción para habilitar reservas en línea y por WhatsApp.',
+        'Activa o renueva tu suscripción para habilitar reservas en línea.',
       actionUrl: '/subscription',
       actionLabel: 'Ir a Membresía',
     })
@@ -994,7 +994,7 @@ export async function evaluateBusinessBookingReadiness(
         severity: 'critical',
         title: 'No has registrado ningún barbero',
         description:
-          'Registra y activa al menos un profesional en tu equipo para habilitar turnos en la web y WhatsApp.',
+          'Registra y activa al menos un profesional en tu equipo para habilitar turnos en la web.',
         actionUrl: '/barbers',
         actionLabel: 'Agregar barbero',
       })

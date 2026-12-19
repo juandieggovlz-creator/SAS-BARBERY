@@ -1645,7 +1645,7 @@ export function CinematicBookingWidget({
                       />
                     </div>
 
-                    {/* Checkbox de Consentimiento para WhatsApp */}
+                    {onChangeWhatsappConsent && (
                     <label className="flex items-start gap-2.5 mt-3 cursor-pointer select-none">
                       <input
                         type="checkbox"
@@ -1654,9 +1654,10 @@ export function CinematicBookingWidget({
                         className="mt-0.5 h-4 w-4 rounded border-zinc-700 text-amber-500 focus:ring-amber-400 bg-zinc-900 cursor-pointer"
                       />
                       <span className="text-xs opacity-80 leading-snug" style={{ color: colors.textSecondary }}>
-                        Deseo recibir confirmación, recordatorios y gestión de mi cita por <strong className="text-emerald-500 dark:text-emerald-400 font-semibold">WhatsApp</strong>.
+                        Deseo recibir avisos sobre mi cita por <strong className="text-emerald-500 dark:text-emerald-400 font-semibold">WhatsApp</strong>.
                       </span>
                     </label>
+                    )}
                   </div>
                 </div>
 

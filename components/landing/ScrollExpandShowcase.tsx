@@ -141,7 +141,7 @@ const SHOWCASE_TABS: ShowcaseTab[] = [
     bullets: [
       'Enlace personalizado listo para tu bio de Instagram y WhatsApp',
       'Clientes escogen su barbero preferido y horario disponible',
-      'Confirmación digital instantánea con recordatorio automático'
+      'Resumen de la reserva en pantalla'
     ]
   }
 ]
@@ -219,7 +219,7 @@ function AgendaView() {
             <div className="flex items-center justify-between text-[10px]">
               <span className="font-mono text-zinc-400">10:00 - 10:40</span>
               <span className="px-1.5 py-0.5 rounded-full bg-blue-500/15 text-blue-300 font-bold text-[9px]">
-                WhatsApp ✓
+                Reserva web
               </span>
             </div>
             <p className="text-xs font-bold text-zinc-200">Camilo Valencia</p>
@@ -804,7 +804,7 @@ function WebpageView() {
 
       {/* Footer */}
       <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-zinc-400">
-        <span>Reserva confirmada en 3 clics directamente al WhatsApp del cliente</span>
+        <span>El cliente consulta el resumen de su reserva en pantalla</span>
         <span className="text-emerald-400 font-bold">100% Autónomo 24/7 ✓</span>
       </div>
     </div>
