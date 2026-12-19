@@ -19,78 +19,10 @@ interface PlanData {
   isActive: boolean
 }
 
-const DEFAULT_FALLBACK_PLANS: PlanData[] = [
-  {
-    id: '1',
-    name: 'Plan Básico',
-    slug: 'plan-basico',
-    price: 69900,
-    billingPeriod: 'MONTHLY',
-    maxBarbers: 3,
-    maxClients: 500,
-    maxAppointments: 1000,
-    features: [
-      '1 sede física incluida',
-      'Hasta 3 barberos activos',
-      'Panel de control & Agenda interactiva',
-      'Gestión de clientes e historial',
-      'Página web pública de reservas en línea',
-      'Control de caja y reportes básicos',
-      'Soporte técnico por tickets'
-    ],
-    isPopular: false,
-    isActive: true
-  },
-  {
-    id: '2',
-    name: 'Plan Profesional',
-    slug: 'plan-profesional',
-    price: 119900,
-    billingPeriod: 'MONTHLY',
-    maxBarbers: 8,
-    maxClients: 2500,
-    maxAppointments: 5000,
-    features: [
-      '1 sede física incluida',
-      'Hasta 8 barberos con portal individual',
-      'Todo lo incluido en Básico',
-      'Automatización de recordatorios por WhatsApp',
-      'Cálculo y liquidación automática de comisiones',
-      'Cierre de caja ciego anti-fugas',
-      'Reportes avanzados y análisis de demanda',
-      'Notas y chat interno del equipo'
-    ],
-    isPopular: true,
-    isActive: true
-  },
-  {
-    id: '3',
-    name: 'Plan Premium VIP',
-    slug: 'plan-premium',
-    price: 169900,
-    billingPeriod: 'MONTHLY',
-    maxBarbers: 15,
-    maxClients: 15000,
-    maxAppointments: 30000,
-    features: [
-      '2 sedes incluidas (Multisedes)',
-      'Hasta 15 barberos en total entre sedes',
-      'Todo lo incluido en Profesional',
-      'Panel consolidado y selector de sedes',
-      'Administradores independientes por sede',
-      'Sedes adicionales: $50.000 COP/mes c/u',
-      'Páginas web y configuraciones independientes',
-      'WhatsApp independiente por sede (Cloud API)',
-      'Soporte VIP prioritario'
-    ],
-    isPopular: false,
-    isActive: true
-  }
-]
-
 export default function PricingPlans() {
   const [annual, setAnnual] = useState(false)
-  const [plans, setPlans] = useState<PlanData[]>(DEFAULT_FALLBACK_PLANS)
+  const [plans, setPlans] = useState<PlanData[]>([])
+  const [loadingPlans, setLoadingPlans] = useState(true)
 
   useEffect(() => {
     async function fetchPlans() {
@@ -104,6 +36,8 @@ export default function PricingPlans() {
         }
       } catch (err) {
         console.error('Error fetching dynamic plans:', err)
+      } finally {
+        setLoadingPlans(false)
       }
     }
     fetchPlans()
@@ -147,7 +81,7 @@ export default function PricingPlans() {
           </h2>
 
           <p className="text-base sm:text-lg text-zinc-600 dark:text-zinc-400 font-normal leading-relaxed">
-            Sin contratos forzosos. Prueba gratis <strong>1 mes (30 días) con todas las funciones habilitadas</strong> y elige el plan ideal para tu equipo.
+            Sin contratos forzosos. Prueba gratis <strong>30 días con agenda y reservas web</strong> y elige el plan ideal para tu equipo.
           </p>
 
           {/* Billing Switcher */}
@@ -168,19 +102,21 @@ export default function PricingPlans() {
               <span className={`text-xs font-bold ${annual ? 'text-zinc-950 dark:text-white' : 'text-zinc-400'}`}>
                 Pago Anual
               </span>
-              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                Ahorra 20%
-              </span>
             </div>
           </div>
         </motion.div>
 
         {/* Pricing Cards Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-stretch max-w-6xl mx-auto">
+          {plans.length === 0 && (
+            <p role="status" className="lg:col-span-3 text-center text-sm text-zinc-600 dark:text-zinc-400">
+              {loadingPlans ? 'Consultando planes…' : 'No pudimos cargar los planes. Vuelve a intentarlo en unos minutos.'}
+            </p>
+          )}
           {plans.map((plan) => {
             const monthlyPrice = Number(plan.price) || 0
-            const displayPrice = annual ? Math.round(monthlyPrice * 0.8) : monthlyPrice
-            const yearlyTotal = monthlyPrice * 12 * 0.8
+            const displayPrice = monthlyPrice
+            const yearlyTotal = monthlyPrice * 12
             const isFeatured = plan.isPopular
 
             return (
@@ -209,7 +145,7 @@ export default function PricingPlans() {
                           : 'text-zinc-500 dark:text-zinc-400 bg-zinc-200/60 dark:bg-white/[0.04] border border-zinc-200 dark:border-white/5'
                       }`}
                     >
-                      {plan.maxBarbers <= 3 ? 'Para Iniciar' : plan.maxBarbers <= 8 ? 'Operación Completa' : 'Multisedes VIP'}
+                      {plan.slug === 'plan-premium' ? 'Multisede' : plan.slug === 'plan-profesional' ? 'Operación completa' : 'Para iniciar'}
                     </span>
                     <h3 className="text-xl sm:text-2xl font-bold text-zinc-950 dark:text-white mt-3">
                       {plan.name}

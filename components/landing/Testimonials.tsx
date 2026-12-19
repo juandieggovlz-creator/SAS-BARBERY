@@ -39,12 +39,12 @@ const testimonials = [
   {
     name: 'Alejandro Morales',
     role: 'Demostración de Rol: Dueño de Barbería',
-    business: 'Caso Práctico: Integración WhatsApp',
-    city: 'Recordatorios Automatizados',
+    business: 'Caso práctico: atención al cliente',
+    city: 'Contacto directo',
     avatar: '/landing/testimonial-4.png',
     rating: 5,
-    quote: 'Las confirmaciones y recordatorios automáticos por WhatsApp reducen de manera drástica las inasistencias y permiten reprogramar turnos con anticipación.',
-    highlight: 'Menos Inasistencias con WhatsApp'
+    quote: 'Un cliente puede revisar mis servicios en la página de reservas y escribirme por WhatsApp si necesita ayuda para elegir el corte.',
+    highlight: 'Atención directa desde tu página'
   },
 ]
 

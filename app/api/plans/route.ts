@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { listedPlanFeatures } from '@/lib/listed-plan-features'
 import { prisma } from '@/lib/prisma'
 
 export const dynamic = 'force-dynamic'
@@ -26,7 +27,7 @@ export async function GET() {
     const formattedPlans = plans.map((p) => ({
       ...p,
       price: Number(p.price),
-      features: Array.isArray(p.features) ? p.features : []
+      features: listedPlanFeatures(p.features)
     }))
 
     return NextResponse.json({

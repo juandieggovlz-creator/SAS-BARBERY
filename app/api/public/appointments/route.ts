@@ -77,7 +77,8 @@ export async function POST(request: Request) {
       clientName,
       clientPhone,
       clientEmail,
-      whatsappConsent: whatsappConsent !== undefined ? Boolean(whatsappConsent) : true,
+      // An absent checkbox is not consent. Preserve prior preferences when the option was hidden.
+      whatsappConsent: typeof whatsappConsent === 'boolean' ? whatsappConsent : undefined,
       notes,
       source: 'PUBLIC_WEB',
       proofUrl: proofUrl || null,
@@ -85,12 +86,14 @@ export async function POST(request: Request) {
       proofReference: proofReference || null,
     })
 
-    // Envío confiable de confirmación de WhatsApp antes de finalizar la petición serverless
-    try {
-      const { WhatsAppService } = await import('@/lib/whatsapp/whatsapp-service')
-      await WhatsAppService.sendAppointmentConfirmation(appointment.id)
-    } catch (err) {
-      console.error('Error enviando confirmación de WhatsApp:', err)
+    // Web reservations must work independently of the optional Meta integration.
+    if (whatsappConsent === true) {
+      try {
+        const { WhatsAppService } = await import('@/lib/whatsapp/whatsapp-service')
+        await WhatsAppService.sendAppointmentConfirmation(appointment.id)
+      } catch (err) {
+        console.error('Error enviando confirmación de WhatsApp:', err)
+      }
     }
 
     // Disparo asíncrono no bloqueante de confirmación por correo si el cliente tiene email registrado

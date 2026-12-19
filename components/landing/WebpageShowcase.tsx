@@ -205,7 +205,7 @@ function WebpageInteractivePreview({ device }: WebPreviewProps) {
               className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center justify-center gap-2"
             >
               <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-              <span>¡Cita confirmada! Notificación enviada por WhatsApp</span>
+              <span>¡Cita confirmada! Guarda los datos de tu reserva.</span>
             </motion.div>
           ) : (
             <button

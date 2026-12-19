@@ -11,14 +11,14 @@ import {
 } from 'lucide-react'
 
 const integrations = [
-  { icon: MessageSquare, label: 'WhatsApp Cloud API', color: 'text-emerald-500' },
+  { icon: MessageSquare, label: 'Enlace directo a WhatsApp', color: 'text-emerald-500' },
   { icon: Share2, label: 'Enlace en Bio Instagram', color: 'text-rose-500' },
   { icon: Globe, label: 'Google Maps', color: 'text-amber-500' },
   { icon: ShieldCheck, label: 'Google & OAuth 2.0', color: 'text-blue-500' },
 ]
 
 const stats = [
-  { value: '30 Días', label: 'Prueba gratuita completa' },
+  { value: '30 Días', label: 'Prueba gratuita' },
   { value: '< 3 min', label: 'Puesta en marcha' },
   { value: '100%', label: 'Control de comisiones y caja' },
   { value: '24/7', label: 'Portal de reservas activo' },

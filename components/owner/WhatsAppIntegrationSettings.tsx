@@ -177,7 +177,7 @@ export function resolveDetailedConnectionState(
       badgeBg: 'bg-amber-500/15',
       badgeBorder: 'border-amber-500/30',
       badgeText: 'text-amber-400',
-      description: 'Tu plan comercial actual no incluye automatización de WhatsApp Business. Actualiza a Plan Profesional o Premium en Suscripción.',
+      description: 'La automatización está en pruebas. Cambiar de plan no garantiza acceso.',
       canSendTest: false
     }
   }
@@ -1168,8 +1168,8 @@ export default function WhatsAppIntegrationSettings() {
                       <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5 text-xs text-amber-200">
                         <AlertTriangle size={16} className="text-amber-400 shrink-0 mt-0.5" />
                         <div>
-                          <span className="font-bold text-amber-300">Plan actual sin WhatsApp Automatizado: </span>
-                          Tu barbería está en modo Sandbox o en un plan básico. Tus credenciales se guardan de forma segura, pero la automatización requiere Plan Profesional o Premium.
+                          <span className="font-bold text-amber-300">Automatización en pruebas: </span>
+                          Esta integración no se comercializa con los planes actuales. Puedes recibir reservas web sin conectar Meta.
                         </div>
                       </div>
                     )}

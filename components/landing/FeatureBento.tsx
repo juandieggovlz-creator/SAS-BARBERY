@@ -172,7 +172,7 @@ export default function FeatureBento() {
           </motion.div>
 
           {/* ───────────────────────────────────────────────────────────
-              BENTO 3: WHATSAPP BOT AUTÓNOMO (Span 4)
+              BENTO 3: CONTACTO DIRECTO (Span 4)
           ─────────────────────────────────────────────────────────── */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -187,29 +187,29 @@ export default function FeatureBento() {
                   <MessageSquare className="w-6 h-6" />
                 </div>
                 <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                  Cero Ausencias
+                  Contacto directo
                 </span>
               </div>
 
               <div>
                 <h3 className="text-xl font-extrabold text-zinc-950 dark:text-white tracking-tight">
-                  Recordatorios Automáticos por WhatsApp
+                  Atiende consultas por WhatsApp
                 </h3>
                 <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-2 leading-relaxed">
-                  El sistema envía la confirmación con fecha, hora y enlace de cancelación con anticipación. Reduce las inasistencias hasta en un 85%.
+                  Agrega tu número a la página de reservas. Si un cliente tiene dudas, puede abrir el chat y escribirte directamente. Tú respondes desde WhatsApp.
                 </p>
               </div>
             </div>
 
-            {/* Simulated WhatsApp Notification Bubble */}
+            {/* Ejemplo de consulta manual */}
             <div className="mt-6 pt-4 border-t border-zinc-200/80 dark:border-white/10">
               <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-xs space-y-1">
                 <div className="flex items-center justify-between text-[10px] text-emerald-700 dark:text-emerald-300 font-bold">
-                  <span>BarberOS WhatsApp Bot</span>
+                  <span>Consulta de un cliente</span>
                   <span>10:45 AM</span>
                 </div>
                 <p className="text-zinc-800 dark:text-zinc-200 text-xs font-medium">
-                  💈 ¡Hola Juan! Tu cita de Fade + Barba quedó confirmada hoy a las 4:30 PM.
+                  ¡Hola! ¿Cuánto dura el servicio de corte y barba?
                 </p>
               </div>
             </div>
