@@ -84,7 +84,7 @@ const CATEGORIES = [
   { id: 'GENERAL', label: 'General / Plataforma' },
   { id: 'RESERVAS', label: 'Reservas & Agenda' },
   { id: 'PAGOS', label: 'Facturación & Planes' },
-  { id: 'WHATSAPP', label: 'WhatsApp & Meta API' },
+  { id: 'WHATSAPP', label: 'Canales de contacto' },
   { id: 'PERSONAL', label: 'Barberos & Equipo' }
 ]
 
@@ -206,7 +206,7 @@ function NewTicketModal({ onClose, onCreated }: { onClose: () => void; onCreated
               type="text"
               value={subject}
               onChange={e => setSubject(e.target.value)}
-              placeholder="Ej: Inconveniente con las confirmaciones de WhatsApp"
+              placeholder="Ej: Inconveniente con un enlace de contacto"
               className="w-full px-4 py-3 bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 rounded-2xl text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 outline-none focus:border-amber-500 transition-all placeholder:text-zinc-400"
               maxLength={120}
               required

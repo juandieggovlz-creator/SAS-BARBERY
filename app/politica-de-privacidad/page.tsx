@@ -102,7 +102,7 @@ export default function PoliticaPrivacidadPage() {
             </div>
             <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200/80 dark:border-zinc-800 flex items-start gap-2.5 shadow-xs">
               <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-              <span className="text-xs text-zinc-700 dark:text-zinc-300">Envío de confirmaciones, recordatorios y reprogramaciones automáticas vía WhatsApp.</span>
+              <span className="text-xs text-zinc-700 dark:text-zinc-300">Gestión de reservas y contacto directo con el establecimiento cuando el cliente lo solicita.</span>
             </div>
             <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200/80 dark:border-zinc-800 flex items-start gap-2.5 shadow-xs">
               <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
@@ -187,24 +187,20 @@ export default function PoliticaPrivacidadPage() {
           </div>
         </section>
 
-        {/* Section 6: Tratamiento mediante WhatsApp y Meta */}
+        {/* Section 6: Contacto con establecimientos */}
         <section className="space-y-3 p-6 rounded-2xl bg-white dark:bg-zinc-900/40 border border-zinc-200/80 dark:border-zinc-800/80 shadow-xs">
           <div className="flex items-center gap-2.5 text-zinc-950 dark:text-white font-bold text-base">
             <MessageSquare className="w-5 h-5 text-emerald-500" />
-            <h2>6. Tratamiento de Información mediante WhatsApp y Meta</h2>
+            <h2>6. Contacto directo con establecimientos</h2>
           </div>
           <p>
-            BarberOS ofrece a las barberías la posibilidad de conectar su canal de WhatsApp (mediante la API oficial de Meta Cloud o soluciones de emparejamiento):
+            El teléfono registrado permite validar las reservas y facilitar el contacto directo con el establecimiento. Si el cliente decide abrir un enlace de contacto externo, el uso de ese servicio se rige por las políticas de su proveedor.
           </p>
           <ul className="list-disc pl-5 space-y-2 text-zinc-600 dark:text-zinc-400 text-xs">
             <li>
-              <strong className="text-zinc-900 dark:text-zinc-200">Envío de notificaciones transaccionales:</strong> El número telefónico del cliente se utiliza para enviarle confirmaciones, recordatorios de citas y enlaces de autogestión.
+              <strong className="text-zinc-900 dark:text-zinc-200">Contacto iniciado por el cliente:</strong> Los enlaces publicados por cada establecimiento permiten iniciar una conversación desde la aplicación externa que el cliente elija.
             </li>
             <li>
-              <strong className="text-zinc-900 dark:text-zinc-200">Bot interactivo de reservas:</strong> Si el cliente interactúa con el número de WhatsApp de la barbería, el sistema procesa los mensajes entrantes para consultar disponibilidad y agendar turnos.
-            </li>
-            <li>
-              <strong className="text-zinc-900 dark:text-zinc-200">Políticas de Meta:</strong> Al utilizar la integración con Meta, el tratamiento de metadatos se rige adicionalmente por las políticas oficiales de Meta Platforms Inc.
             </li>
           </ul>
         </section>

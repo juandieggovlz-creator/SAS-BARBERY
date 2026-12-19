@@ -1623,7 +1623,7 @@ export function CinematicBookingWidget({
 
                   <div>
                     <label className="text-xs font-bold uppercase tracking-wider opacity-75 block mb-2">
-                      WhatsApp / Teléfono *
+                      Teléfono de contacto *
                     </label>
                     <div className="relative">
                       <Phone

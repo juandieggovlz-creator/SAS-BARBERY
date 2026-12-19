@@ -17,7 +17,6 @@ import {
   TrendingUp,
   FileText,
   MessageSquare,
-  MessageCircle,
   Globe,
   Settings,
   LogOut,
@@ -212,7 +211,7 @@ export default function OwnerSidebar() {
       title: 'SISTEMA',
       items: [
         { label: 'Página Web', href: '/webpage', icon: Globe },
-        { label: 'Conexión WhatsApp', href: '/integrations', icon: MessageCircle },
+        { label: 'Integraciones', href: '/integrations', icon: Globe },
         { label: 'Configuración', href: '/settings', icon: Settings },
         { label: 'Membresía & Plan', href: '/subscription', icon: Crown },
         { label: 'Soporte BarberOS', href: '/support', icon: LifeBuoy },

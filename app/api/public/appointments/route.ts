@@ -239,7 +239,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json({
         success: true,
         message:
-          'Notificación vía WhatsApp registrada con éxito. Tu horario permanece protegido mientras el establecimiento verifica el pago.',
+          'Tu solicitud de verificación de pago quedó registrada. El horario permanece protegido mientras el establecimiento revisa el comprobante.',
         appointment: {
           ...result.appointment,
           financials: result.financials,

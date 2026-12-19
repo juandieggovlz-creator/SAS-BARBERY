@@ -1,6 +1,12 @@
 import { WhatsAppInteractiveMessageSpec, WhatsAppSendResult } from './types'
 import qrcode from 'qrcode'
 
+const AUTOMATED_WHATSAPP_ENABLED = process.env.WHATSAPP_AUTOMATION_ENABLED === 'true'
+const AUTOMATED_WHATSAPP_DISABLED_RESULT: WhatsAppSendResult = {
+  success: false,
+  error: 'El envío externo está temporalmente deshabilitado.',
+}
+
 export class MetaCloudProvider {
   /**
    * Trunca texto respetando estrictamente los límites de Meta Cloud API sin cortar pares subrogados UTF-16 ni ZWJ.
@@ -394,6 +400,7 @@ export class MetaCloudProvider {
     to: string
     text: string
   }): Promise<WhatsAppSendResult> {
+    if (!AUTOMATED_WHATSAPP_ENABLED) return AUTOMATED_WHATSAPP_DISABLED_RESULT
     try {
       const recipient = this.cleanPhoneNumber(to)
       if (!recipient) {
@@ -463,6 +470,7 @@ export class MetaCloudProvider {
     to: string
     interactive: WhatsAppInteractiveMessageSpec
   }): Promise<WhatsAppSendResult> {
+    if (!AUTOMATED_WHATSAPP_ENABLED) return AUTOMATED_WHATSAPP_DISABLED_RESULT
     try {
       const recipient = this.cleanPhoneNumber(to)
       if (!recipient) {
@@ -543,6 +551,7 @@ export class MetaCloudProvider {
       }>
     }>
   }): Promise<WhatsAppSendResult> {
+    if (!AUTOMATED_WHATSAPP_ENABLED) return AUTOMATED_WHATSAPP_DISABLED_RESULT
     try {
       const recipient = this.cleanPhoneNumber(to)
       if (!recipient) {

@@ -23,7 +23,7 @@ const faqs = [
   },
   {
     q: '¿Puedo colocar el enlace de reservas en mi Instagram y WhatsApp Business?',
-    a: '¡Por supuesto! De hecho, es lo más recomendado. Colocas el enlace en tu perfil de Instagram, en tu ficha de Google Maps y en el mensaje de respuesta automática de WhatsApp Business. De esa manera, tus clientes agendan solos 24/7 sin que tengas que atender el chat manualmente.'
+    a: '¡Por supuesto! Comparte el enlace de reservas en tus perfiles de redes sociales y en tu ficha de Google Maps para que tus clientes puedan agendar desde la web.'
   },
   {
     q: '¿Cómo funciona la prueba gratuita de 1 mes (30 días)? ¿Me cobrarán automáticamente?',

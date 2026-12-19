@@ -24,7 +24,7 @@ const routeTitles: Record<string, { title: string; subtitle: string }> = {
   '/webpage': { title: 'Editor de Página Web', subtitle: 'Personalización de tema, catálogo y reservas en vivo' },
   '/branches': { title: 'Sedes & Sucursales', subtitle: 'Administración corporativa y control de sedes' },
   '/settings': { title: 'Configuración del Negocio', subtitle: 'Perfil público, horarios y preferencias' },
-  '/integrations': { title: 'Conexión WhatsApp', subtitle: 'Automatización de reservas vía WhatsApp' },
+  '/integrations': { title: 'Integraciones', subtitle: 'Conexiones externas disponibles' },
   '/subscription': { title: 'Membresía & Plan', subtitle: 'Gestión de suscripción y funciones habilitadas' },
   '/support': { title: 'Soporte BarberOS', subtitle: 'Ayuda, tickets y documentación' },
 }

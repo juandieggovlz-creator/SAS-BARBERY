@@ -891,7 +891,7 @@ export default function RegisterWizardPage() {
                   {/* WhatsApp */}
                   <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.3, delay: 0.35 }}>
                     <label className="block text-xs font-black uppercase tracking-wider text-text-tertiary mb-2">
-                      WhatsApp para Reservas
+                      Teléfono de contacto (opcional)
                     </label>
                     <div className="relative">
                       <motion.div className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-success" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.1 }}>

@@ -114,7 +114,7 @@ export default function EliminacionDeDatosPage() {
                 <li>Tu <strong className="text-zinc-900 dark:text-zinc-200">nombre completo</strong>.</li>
                 <li>El <strong className="text-zinc-900 dark:text-zinc-200">número de teléfono móvil (WhatsApp)</strong> y/o <strong className="text-zinc-900 dark:text-zinc-200">correo electrónico</strong> con el que fueron registrados tus datos.</li>
                 <li>El <strong className="text-zinc-900 dark:text-zinc-200">nombre de la barbería</strong> donde agendaste citas (si eres cliente final) o tu rol en la plataforma.</li>
-                <li>La indicación expresa de los datos que deseas suprimir o si deseas revocar únicamente el consentimiento para recibir notificaciones por WhatsApp.</li>
+                <li>La indicación expresa de los datos que deseas suprimir o si deseas revocar el consentimiento para recibir comunicaciones.</li>
               </ul>
             </li>
             <li>

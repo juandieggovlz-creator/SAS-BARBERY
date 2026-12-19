@@ -137,7 +137,7 @@ export async function GET(
     ])
 
     const { whatsAppIntegration, ...publicBusiness } = business
-    const canOfferWhatsApp = Boolean(
+    const canOfferWhatsApp = process.env.WHATSAPP_AUTOMATION_ENABLED === 'true' && Boolean(
       effectiveSub.permissions.canUseWhatsApp &&
       whatsAppIntegration?.isEnabled &&
       whatsAppIntegration.connectionStatus === 'CONNECTED' &&

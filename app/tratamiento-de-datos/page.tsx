@@ -83,7 +83,7 @@ export default function TratamientoDatosPage() {
             <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
               <p className="font-bold text-zinc-950 dark:text-white mb-0.5">A. Clientes Finales de las Barberías:</p>
               <p className="text-zinc-600 dark:text-zinc-400">
-                Nombre completo, número de teléfono celular (WhatsApp) e historial de citas agendadas. Se emplean para confirmar el turno, enviar recordatorios automatizados de asistencia y coordinar cancelaciones o reasignaciones de horario.
+                Nombre completo, número de teléfono e historial de citas agendadas. Se emplean para registrar la reserva y facilitar la coordinación directa con el establecimiento cuando el cliente lo solicita.
               </p>
             </div>
             <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">

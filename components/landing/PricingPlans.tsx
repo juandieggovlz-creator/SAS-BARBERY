@@ -67,7 +67,7 @@ export default function PricingPlans() {
             <Sparkles className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
             <span className="uppercase tracking-wider font-black text-[10px]">Inversión Transparente</span>
             <span className="text-zinc-400 dark:text-zinc-600">·</span>
-            <span className="font-medium text-xs">1 Mes Gratis Completo</span>
+            <span className="font-medium text-xs">30 días de prueba</span>
           </div>
 
           <h2
@@ -192,7 +192,7 @@ export default function PricingPlans() {
                       : 'bg-white dark:bg-white/[0.04] hover:bg-zinc-100 dark:hover:bg-white/[0.08] text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-white/10 active:scale-[0.97]'
                   }`}
                 >
-                  <span>Comenzar 1 Mes Gratis</span>
+                  <span>Comenzar prueba de 30 días</span>
                   <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
                 </Link>
               </div>

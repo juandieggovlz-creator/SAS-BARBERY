@@ -34,7 +34,7 @@ export default function TerminosCondicionesPage() {
             <strong className="text-zinc-950 dark:text-white">BarberOS</strong> es una plataforma de software en la nube (SaaS - Software as a Service) diseñada para la digitalización, organización y gestión operativa de barberías, peluquerías y centros de cuidado masculino y estético.
           </p>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            La plataforma incluye herramientas de agendamiento digital, agenda multi-barbero interactiva, catálogo de servicios, control de caja y arqueos, cálculo automatizado de comisiones profesionales, página web pública de reservas para clientes y módulos de mensajería automatizada por WhatsApp.
+            La plataforma incluye herramientas de agendamiento digital, agenda multi-barbero interactiva, catálogo de servicios, control de caja y arqueos, cálculo de comisiones profesionales y página web pública de reservas para clientes.
           </p>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
             <strong className="text-zinc-900 dark:text-zinc-200">Naturaleza del servicio:</strong> BarberOS proporciona la infraestructura técnica y el software de gestión. Los servicios de corte, barbería, estética y atención física son prestados de manera directa e independiente por cada establecimiento comercial y sus respectivos profesionales.
@@ -100,7 +100,7 @@ export default function TerminosCondicionesPage() {
             <h2>4. Gestión de Citas, Cancelaciones y Modificaciones</h2>
           </div>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-            Las citas reservadas mediante la página web pública o el bot de WhatsApp se sincronizan en tiempo real con la agenda del establecimiento.
+            Las citas reservadas mediante la página web pública se sincronizan en tiempo real con la agenda del establecimiento. Los clientes también pueden contactar directamente con cada establecimiento mediante los enlaces que este publique.
           </p>
           <ul className="list-disc pl-5 space-y-1.5 text-zinc-600 dark:text-zinc-400 text-xs">
             <li>
@@ -190,7 +190,7 @@ export default function TerminosCondicionesPage() {
             <h2>10. Servicios e Integraciones de Terceros</h2>
           </div>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-            BarberOS se integra con servicios de terceros tales como Meta Platforms Inc. (WhatsApp Business API) e infraestructura de base de datos Neon. El funcionamiento continuo de dichas funciones está sujeto a la disponibilidad y términos de servicio de dichos proveedores externos. BarberOS no se hace responsable por suspensiones de números de WhatsApp derivadas de prácticas indebidas o infracciones cometidas ante Meta.
+            BarberOS utiliza proveedores externos para alojar y operar la plataforma. Los enlaces de contacto publicados por cada establecimiento pueden dirigir al cliente a servicios de terceros, cuyo uso se rige por las condiciones de dichos proveedores.
           </p>
         </section>
 

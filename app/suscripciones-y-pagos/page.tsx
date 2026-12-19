@@ -1,9 +1,10 @@
 'use client'
 
 import React from 'react'
+import Link from 'next/link'
 import LegalLayout from '@/components/legal/LegalLayout'
 import { getLegalDocBySlug } from '@/lib/legal-documents'
-import { CreditCard, CheckCircle2, AlertCircle, Zap, ShieldCheck, Clock } from 'lucide-react'
+import { CreditCard, AlertCircle, Zap, Clock } from 'lucide-react'
 
 export default function SuscripcionesPagosPage() {
   const meta = getLegalDocBySlug('suscripciones-y-pagos')
@@ -28,61 +29,11 @@ export default function SuscripcionesPagosPage() {
             </h2>
           </div>
           <p>
-            BarberOS ofrece 3 niveles de suscripción diseñados para adaptarse a la escala operativa de cada barbería o cadena en Colombia:
+            Los precios y las funciones vigentes se consultan en el catálogo actualizado de BarberOS.
           </p>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 text-xs">
-            {/* Plan Básico */}
-            <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col justify-between">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-zinc-500 block mb-1">Membresía Inicial</span>
-                <h3 className="font-black text-base text-zinc-950 dark:text-white">Plan Básico</h3>
-                <div className="text-xl font-black text-zinc-950 dark:text-white my-2 font-mono">
-                  $69.900 <span className="text-xs font-normal text-zinc-400">COP/mes</span>
-                </div>
-                <ul className="space-y-1.5 text-zinc-600 dark:text-zinc-400 pt-1">
-                  <li>✓ Hasta 3 barberos activos</li>
-                  <li>✓ 1 sede física</li>
-                  <li>✓ Cierres de caja diarios</li>
-                  <li>✓ Agenda online 24/7</li>
-                </ul>
-              </div>
-            </div>
-
-            {/* Plan Profesional */}
-            <div className="p-4 rounded-2xl bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/40 flex flex-col justify-between">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400 block mb-1">El Más Popular</span>
-                <h3 className="font-black text-base text-zinc-950 dark:text-white">Plan Profesional</h3>
-                <div className="text-xl font-black text-amber-600 dark:text-amber-400 my-2 font-mono">
-                  $119.900 <span className="text-xs font-normal text-zinc-500 dark:text-zinc-400">COP/mes</span>
-                </div>
-                <ul className="space-y-1.5 text-zinc-700 dark:text-zinc-300 pt-1">
-                  <li>✓ Hasta 10 barberos activos</li>
-                  <li>✓ Automatización WhatsApp Meta</li>
-                  <li>✓ Liquidación de comisiones</li>
-                  <li>✓ Control detallado de egresos</li>
-                </ul>
-              </div>
-            </div>
-
-            {/* Plan Premium VIP */}
-            <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex flex-col justify-between">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-zinc-500 block mb-1">Cadenas & Expansión</span>
-                <h3 className="font-black text-base text-zinc-950 dark:text-white">Premium VIP</h3>
-                <div className="text-xl font-black text-zinc-950 dark:text-white my-2 font-mono">
-                  $169.900 <span className="text-xs font-normal text-zinc-400">COP/mes</span>
-                </div>
-                <ul className="space-y-1.5 text-zinc-600 dark:text-zinc-400 pt-1">
-                  <li>✓ Hasta 30 barberos activos</li>
-                  <li>✓ Módulo Multisede corporativo</li>
-                  <li>✓ Analítica e informes globales</li>
-                  <li>✓ Soporte prioritario dedicado</li>
-                </ul>
-              </div>
-            </div>
-          </div>
+          <Link href="/#precios" className="inline-flex rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-400">
+            Consultar planes y tarifas vigentes
+          </Link>
         </section>
 
         {/* Sección 2: Ciclo de Facturación y Medios de Pago */}

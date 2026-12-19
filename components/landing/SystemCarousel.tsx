@@ -133,13 +133,13 @@ const slides: SlideItem[] = [
     tabLabel: 'Reservas 24/7',
     icon: Clock,
     title: 'Tus clientes reservan solos a cualquier hora del día',
-    tagline: 'Libera tu WhatsApp y llena tu agenda incluso mientras duermes',
+    tagline: 'Permite que tus clientes consulten horarios y servicios desde tu página web',
     description: 'Tus clientes eligen su barbero favorito, el servicio y la hora en solo 3 clics sin descargar aplicaciones ni crear contraseñas tediosas. Reciben confirmación inmediata con el resumen digital de su cita.',
     highlights: [
       'Proceso en 3 pasos ultra rápido desde celular',
       'Elección de barbero o "Primer profesional disponible"',
       'Confirmación instantánea con código de reserva único',
-      'Reducción del 90% en mensajes manuales de WhatsApp'
+      'Agenda y catálogo disponibles desde un solo enlace web'
     ],
     imageSrc: '/landing/reservas.jpg',
     imageSrcDark: '/landing/reservas-dark.jpg'

@@ -173,7 +173,7 @@ export default function Hero() {
               className="pt-3 border-t border-zinc-200/80 dark:border-white/10 flex flex-wrap items-center gap-y-2 gap-x-5 text-xs text-zinc-600 dark:text-zinc-400 font-medium"
             >
               {[
-                'Prueba gratis 1 mes',
+                'Prueba gratis 30 días',
                 'Listo en 3 minutos',
                 'Cancela cuando quieras'
               ].map((item) => (
