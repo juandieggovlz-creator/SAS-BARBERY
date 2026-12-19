@@ -4,7 +4,6 @@ import React, { useState, useEffect, useRef } from 'react'
 
 let globalOwnerSidebarScroll = 0
 import Link from 'next/link'
-import Image from 'next/image'
 import BrandLogo from '@/components/ui/BrandLogo'
 import { usePathname } from 'next/navigation'
 import {
@@ -22,7 +21,6 @@ import {
   Globe,
   Settings,
   LogOut,
-  Menu,
   X,
   Store,
   Building2,
@@ -39,11 +37,13 @@ interface BusinessInfo {
 }
 
 let cachedOwnerBusiness: BusinessInfo | null = null
+let cachedOwnerName: string | null = null
 
 export default function OwnerSidebar() {
   const pathname = usePathname()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [business, setBusiness] = useState<BusinessInfo | null>(cachedOwnerBusiness)
+  const [ownerName, setOwnerName] = useState<string | null>(cachedOwnerName)
 
   const navScrollRef = useRef<HTMLDivElement>(null)
 
@@ -122,32 +122,28 @@ export default function OwnerSidebar() {
   useEffect(() => {
     async function fetchBusinessInfo() {
       try {
-        // 1. Obtener negocio específico del usuario logueado
-        const res = await fetch('/api/owner/business')
-        if (res.ok) {
-          const data = await res.json()
-          if (data && data.name) {
-            const info = { name: data.name, slug: data.slug, logo: data.logo }
-            cachedOwnerBusiness = info
-            setBusiness(info)
-            return
+        const [businessRes, meRes] = await Promise.all([
+          fetch('/api/owner/business'),
+          fetch('/api/auth/me')
+        ])
+        const [businessData, meData] = await Promise.all([
+          businessRes.ok ? businessRes.json() : Promise.resolve(null),
+          meRes.ok ? meRes.json() : Promise.resolve(null)
+        ])
+        const activeBusiness = businessData?.name ? businessData : meData?.user?.business
+        if (activeBusiness?.name) {
+          const info = {
+            name: activeBusiness.name,
+            slug: activeBusiness.slug,
+            logo: activeBusiness.logo
           }
+          cachedOwnerBusiness = info
+          setBusiness(info)
         }
-
-        // 2. Fallback con la sesión de auth actual
-        const meRes = await fetch('/api/auth/me')
-        if (meRes.ok) {
-          const meData = await meRes.json()
-          if (meData?.user?.business?.name) {
-            const info = {
-              name: meData.user.business.name,
-              slug: meData.user.business.slug,
-              logo: meData.user.business.logo
-            }
-            cachedOwnerBusiness = info
-            setBusiness(info)
-            return
-          }
+        const name = meData?.user?.name?.trim() || meData?.user?.email || null
+        if (name) {
+          cachedOwnerName = name
+          setOwnerName(name)
         }
       } catch {
         // Fallback default
@@ -231,8 +227,7 @@ export default function OwnerSidebar() {
         <Link href="/dashboard" className="flex items-center gap-3 group min-w-0 flex-1">
           <div className="w-9 h-9 rounded-xl bg-white dark:bg-zinc-950 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform overflow-hidden relative border border-zinc-200 dark:border-zinc-800 shrink-0">
             <BrandLogo
-              customLogo={business?.logo}
-              alt={business?.name || 'Logo del negocio'}
+              alt="BarberOS"
               width={36}
               height={36}
               className="w-full h-full"
@@ -244,13 +239,9 @@ export default function OwnerSidebar() {
               <span
                 className="font-black text-sm tracking-tight text-zinc-950 dark:text-white truncate block max-w-[155px]"
                 style={{ letterSpacing: '-0.02em' }}
-                title={business?.name || 'BarberOS'}
+                title="BarberOS"
               >
-                {business?.name ? (
-                  business.name
-                ) : (
-                  <>Barber<span style={{ color: 'var(--accent, #F59E0B)' }}>OS</span></>
-                )}
+                <>Barber<span style={{ color: 'var(--accent, #F59E0B)' }}>OS</span></>
               </span>
             </div>
             <div className="flex items-center gap-1 mt-0.5">
@@ -264,7 +255,7 @@ export default function OwnerSidebar() {
               >
                 <Store className="w-2.5 h-2.5 shrink-0" style={{ color: 'var(--accent, #F59E0B)' }} />
                 <span className="truncate">
-                  {business?.name ? 'Panel Propietario' : 'Mi Barbería'}
+                  {ownerName || 'Propietario'}
                 </span>
               </span>
             </div>
@@ -374,21 +365,15 @@ export default function OwnerSidebar() {
           <div
             className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 shadow-xs overflow-hidden relative bg-zinc-950 dark:bg-[#151518] border border-zinc-200 dark:border-zinc-800"
           >
-            {business?.logo ? (
-              <Image
-                src={business.logo}
-                alt={business.name}
-                fill
-                sizes="28px"
-                className="object-cover"
-              />
-            ) : (
-              <BrandLogo
-                width={28}
-                height={28}
-                className="w-full h-full"
-              />
-            )}
+            <BrandLogo
+              customLogo={business?.logo}
+              alt={business?.name || 'Logo del negocio'}
+              width={28}
+              height={28}
+              className="w-full h-full"
+              imageClassName="w-full h-full object-cover"
+              unoptimized
+            />
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-xs font-black text-zinc-900 dark:text-white truncate">
@@ -398,7 +383,7 @@ export default function OwnerSidebar() {
               className="text-[10px] font-bold truncate"
               style={{ color: 'var(--accent, #F59E0B)' }}
             >
-              Panel Propietario
+              {ownerName || 'Propietario'}
             </div>
           </div>
           <div

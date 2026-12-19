@@ -25,7 +25,6 @@ import {
   XCircle,
   CreditCard,
   UserPlus,
-  PlusCircle,
   BarChart3,
   Repeat2,
   CalendarPlus,
@@ -155,14 +154,6 @@ const formatCOP = (amount: number) =>
     currency: 'COP',
     maximumFractionDigits: 0
   }).format(amount)
-
-const STATUS_LABELS: Record<string, string> = {
-  PENDING: 'Pendiente',
-  CONFIRMED: 'Confirmada',
-  COMPLETED: 'Completada',
-  CANCELLED: 'Cancelada',
-  NO_SHOW: 'No asistió'
-}
 
 const STATUS_COLORS: Record<string, string> = {
   PENDING: 'bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-700/60',
@@ -595,7 +586,7 @@ export default function OwnerDashboardPage() {
       </div>
 
 
-      {/* INDICADOR DE PREPARACIÓN OPERATIVA DE RESERVAS (WEB & WHATSAPP) */}
+      {/* INDICADOR DE PREPARACIÓN OPERATIVA DE RESERVAS WEB */}
       {!loading && data?.bookingReadiness && (
         <div
           className={`rounded-3xl border shadow-xs p-5 ${
@@ -612,7 +603,7 @@ export default function OwnerDashboardPage() {
                 <AlertCircle size={16} className="text-amber-600 dark:text-amber-400 shrink-0" />
               )}
               <h3 className="text-xs font-black uppercase tracking-widest text-zinc-800 dark:text-zinc-100">
-                Preparación operativa de reservas (Web y WhatsApp)
+                Preparación operativa de reservas web
               </h3>
             </div>
             <span
