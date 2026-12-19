@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSession } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import webpush from '@/lib/web-push'
+import webpush, { isWebPushConfigured } from '@/lib/web-push'
 
 export async function POST() {
   try {
@@ -57,7 +57,7 @@ export async function POST() {
       ]
     })
 
-    for (const sub of user.pushSubscriptions) {
+    for (const sub of isWebPushConfigured ? user.pushSubscriptions : []) {
       try {
         await webpush.sendNotification(
           {
@@ -80,7 +80,9 @@ export async function POST() {
 
     return NextResponse.json({
       success: true,
-      message: 'Notificación de prueba enviada',
+      message: isWebPushConfigured
+        ? 'Notificación de prueba enviada'
+        : 'Notificación interna creada. Web Push no está configurado.',
       registeredDevices: user.pushSubscriptions.length,
       pushSent,
       pruned,

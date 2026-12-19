@@ -1,8 +1,7 @@
 'use client'
 
 export const VAPID_PUBLIC_KEY =
-  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
-  'BKFWb2sz96DoQ2Adr-buKL3wUWvqiVI5VPTX440aL8ZC-LK21iFKH0bQ3F8nRaiBmAuq_9fMOiEjnJBONJTUj7g'
+  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || ''
 
 export function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
@@ -47,6 +46,7 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
 
 export async function getPushStatus(): Promise<{
   supported: boolean
+  configured: boolean
   permission: NotificationPermission
   isSubscribed: boolean
   isIOS: boolean
@@ -54,12 +54,14 @@ export async function getPushStatus(): Promise<{
   subscription: PushSubscription | null
 }> {
   const supported = isPushSupported()
+  const configured = Boolean(VAPID_PUBLIC_KEY)
   const isIOS = isIOSDevice()
   const isStandalone = isPWAStandalone()
 
-  if (!supported) {
+  if (!supported || !configured) {
     return {
       supported: false,
+      configured,
       permission: 'default',
       isSubscribed: false,
       isIOS,
@@ -83,7 +85,8 @@ export async function getPushStatus(): Promise<{
   }
 
   return {
-    supported,
+    supported: supported && configured,
+    configured,
     permission,
     isSubscribed,
     isIOS,
@@ -97,6 +100,10 @@ export async function subscribeToPush(deviceName?: string): Promise<{
   error?: string
   subscription?: PushSubscription
 }> {
+  if (!VAPID_PUBLIC_KEY) {
+    return { success: false, error: 'Las notificaciones Web Push no están configuradas para esta plataforma.' }
+  }
+
   if (!isPushSupported()) {
     return { success: false, error: 'Este navegador no soporta notificaciones Web Push.' }
   }

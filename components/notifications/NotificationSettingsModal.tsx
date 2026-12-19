@@ -51,12 +51,14 @@ export default function NotificationSettingsModal({
   const [loading, setLoading] = useState(true)
   const [pushStatus, setPushStatus] = useState<{
     supported: boolean
+    configured: boolean
     permission: NotificationPermission
     isSubscribed: boolean
     isIOS: boolean
     isStandalone: boolean
   }>({
     supported: true,
+    configured: false,
     permission: 'default',
     isSubscribed: false,
     isIOS: false,
@@ -102,6 +104,14 @@ export default function NotificationSettingsModal({
           if (prefData.preferences) {
             setPreferences(prefData.preferences)
           }
+          const webPushConfigured = prefData.webPushConfigured === true
+          setPushStatus((current) => ({
+            ...current,
+            configured: webPushConfigured,
+            supported: current.supported && webPushConfigured,
+          }))
+        } else {
+          setPushStatus((current) => ({ ...current, configured: false, supported: false }))
         }
 
         // 4. Registered devices
@@ -225,7 +235,7 @@ export default function NotificationSettingsModal({
       const data = await res.json()
       if (res.ok) {
         if (soundLocal) playChimeSound(true)
-        toast.success('¡Notificación de prueba enviada a tus dispositivos registrados!')
+        toast.success(data.message || 'Notificación de prueba enviada.')
       } else {
         toast.error(data.error || 'Error al enviar prueba.')
       }
@@ -332,7 +342,9 @@ export default function NotificationSettingsModal({
                 {!pushStatus.supported && (
                   <p className="text-xs text-rose-400 flex items-center gap-1.5 pt-1">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    Este navegador no soporta el estándar Web Push Notification.
+                    {pushStatus.configured
+                      ? 'Este navegador no soporta el estándar Web Push Notification.'
+                      : 'Las notificaciones Web Push no están configuradas en esta plataforma.'}
                   </p>
                 )}
               </div>

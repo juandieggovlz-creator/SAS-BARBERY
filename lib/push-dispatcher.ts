@@ -1,5 +1,5 @@
 import { prisma } from './prisma'
-import webpush from './web-push'
+import webpush, { isWebPushConfigured } from './web-push'
 import { WhatsAppService } from './whatsapp/whatsapp-service'
 
 export type NotificationEventType =
@@ -183,7 +183,7 @@ export async function dispatchAppointmentNotification(
 
       // B. Dispatch Web Push if user has push enabled and active subscriptions
       const isPushEnabled = prefs ? prefs.pushEnabled !== false : true
-      if (isPushEnabled && user.pushSubscriptions && user.pushSubscriptions.length > 0) {
+      if (isWebPushConfigured && isPushEnabled && user.pushSubscriptions && user.pushSubscriptions.length > 0) {
         const payload = JSON.stringify({
           title,
           body: message,

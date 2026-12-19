@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSession } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { isWebPushConfigured } from '@/lib/web-push'
 
 export async function GET() {
   try {
@@ -22,7 +23,7 @@ export async function GET() {
       notifyStatusChange: true,
     }
 
-    return NextResponse.json({ preferences })
+    return NextResponse.json({ preferences, webPushConfigured: isWebPushConfigured })
   } catch (error: any) {
     console.error('[API /api/push/preferences GET] Error:', error)
     return NextResponse.json(

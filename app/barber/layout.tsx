@@ -44,6 +44,7 @@ export default function BarberLayout({ children }: { children: React.ReactNode }
   const pathname = usePathname()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [profile, setProfile] = useState<BarberProfile | null>(null)
+  const [loggingOut, setLoggingOut] = useState(false)
 
   useEffect(() => {
     if (pathname?.startsWith('/barber/access')) return
@@ -97,8 +98,6 @@ export default function BarberLayout({ children }: { children: React.ReactNode }
   if (pathname?.startsWith('/barber/access')) {
     return <>{children}</>
   }
-
-  const [loggingOut, setLoggingOut] = useState(false)
 
   const handleLogout = async (e?: React.MouseEvent) => {
     if (e) {

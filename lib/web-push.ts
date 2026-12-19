@@ -1,28 +1,19 @@
-import * as webpushModule from 'web-push'
+import { sendNotification, setVapidDetails } from 'web-push'
 
-// Safe resolution for both CommonJS and ESM bundlers
-const webpush = (webpushModule as any).default || webpushModule
+export const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() || ''
+const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY?.trim() || ''
+const VAPID_SUBJECT = process.env.VAPID_SUBJECT?.trim() || ''
 
-const DEFAULT_VAPID_PUBLIC_KEY = 'BKFWb2sz96DoQ2Adr-buKL3wUWvqiVI5VPTX440aL8ZC-LK21iFKH0bQ3F8nRaiBmAuq_9fMOiEjnJBONJTUj7g'
-const DEFAULT_VAPID_PRIVATE_KEY = 'TLImxg5dopHAsmTAiScSBy0-Oz5kssE9jCdRkitfPSQ'
-const DEFAULT_VAPID_SUBJECT = 'mailto:soporte@barberos.co'
-
-export const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY
-export const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || DEFAULT_VAPID_PRIVATE_KEY
-export const VAPID_SUBJECT = process.env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT
-
-// Initialize VAPID details safely
-try {
-  if (typeof webpush.setVapidDetails === 'function') {
-    webpush.setVapidDetails(
-      VAPID_SUBJECT,
-      VAPID_PUBLIC_KEY,
-      VAPID_PRIVATE_KEY
-    )
+let vapidConfigurationValid = false
+if (VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY && VAPID_SUBJECT) {
+  try {
+    setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY)
+    vapidConfigurationValid = true
+  } catch (error) {
+    console.warn('[WebPush] VAPID configuration is invalid. Push delivery is disabled.', error)
   }
-} catch (error) {
-  console.warn('[WebPush] Error setting VAPID details:', error)
 }
 
-export { webpush }
+export const isWebPushConfigured = vapidConfigurationValid
+export const webpush = { sendNotification }
 export default webpush

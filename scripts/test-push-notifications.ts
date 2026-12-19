@@ -1,5 +1,5 @@
 import { prisma } from '../lib/prisma'
-import webpush, { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } from '../lib/web-push'
+import { isWebPushConfigured, VAPID_PUBLIC_KEY } from '../lib/web-push'
 import {
   dispatchAppointmentNotification,
   DispatchAppointmentNotificationParams,
@@ -28,8 +28,7 @@ async function runTestSuite() {
   // ── 1. VAPID Configuration ──
   console.log('--- 1. VAPID Keys & Cryptographic Setup ---')
   assert(Boolean(VAPID_PUBLIC_KEY && VAPID_PUBLIC_KEY.length > 50), 'VAPID public key loaded properly')
-  assert(Boolean(VAPID_PRIVATE_KEY && VAPID_PRIVATE_KEY.length > 30), 'VAPID private key loaded properly')
-  assert(Boolean(VAPID_SUBJECT && VAPID_SUBJECT.startsWith('mailto:')), 'VAPID subject has valid mailto protocol')
+  assert(isWebPushConfigured, 'VAPID environment configuration is valid')
 
   // ── 2. Service Worker File & Syntax ──
   console.log('\n--- 2. Service Worker File Verification ---')
