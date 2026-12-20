@@ -20,7 +20,7 @@ interface Barber {
     inviteToken: string | null
     inviteExpires?: string | null
     isActive?: boolean
-    password: string | null
+    hasPassword: boolean
   }
 }
 
@@ -587,7 +587,7 @@ export default function BarbersPage() {
                   </td>
                   <td className="px-6 py-4">
                     {(() => {
-                      const hasPw = Boolean(barber.user?.password)
+                      const hasPw = Boolean(barber.user?.hasPassword)
                       const token = barber.user?.inviteToken
                       const expires = barber.user?.inviteExpires ? new Date(barber.user.inviteExpires) : null
                       const isExpired = expires ? new Date() > expires : false
@@ -675,7 +675,7 @@ export default function BarbersPage() {
                       </button>
 
                       {/* Revocar Invitación si hay token pendiente */}
-                      {barber.user?.inviteToken && !barber.user?.password && (
+                      {barber.user?.inviteToken && !barber.user?.hasPassword && (
                         <button
                           onClick={() => handleRevokeInvite(barber.id)}
                           className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 transition-all cursor-pointer"

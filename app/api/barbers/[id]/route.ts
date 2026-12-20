@@ -2,13 +2,14 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { businessWriteBlockResponse, getEffectiveSubscription } from '@/lib/commercial-permissions'
+import { canAccessBusinessResource, canManageBarbers } from '@/lib/barber-access'
 
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await getSession()
-  if (!session || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
+  if (!session || !canManageBarbers(session.role)) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
   if (session.businessId) {
@@ -22,7 +23,7 @@ export async function PATCH(
 
     // Multi-tenant Ownership Verification
     const barberToUpdate = await prisma.barber.findUnique({ where: { id } })
-    if (!barberToUpdate || barberToUpdate.businessId !== session.businessId) {
+    if (!barberToUpdate || !canAccessBusinessResource(session.businessId, barberToUpdate.businessId)) {
       return NextResponse.json({ error: 'Barbero no encontrado' }, { status: 404 })
     }
 
@@ -52,7 +53,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await getSession()
-  if (!session || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
+  if (!session || !canManageBarbers(session.role)) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
   if (session.businessId) {
@@ -65,7 +66,7 @@ export async function DELETE(
 
     // Multi-tenant Ownership Verification
     const barberToDelete = await prisma.barber.findUnique({ where: { id } })
-    if (!barberToDelete || barberToDelete.businessId !== session.businessId) {
+    if (!barberToDelete || !canAccessBusinessResource(session.businessId, barberToDelete.businessId)) {
       return NextResponse.json({ error: 'Barbero no encontrado' }, { status: 404 })
     }
 

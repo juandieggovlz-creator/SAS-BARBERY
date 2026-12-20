@@ -5,10 +5,11 @@ import { randomUUID } from 'crypto'
 import { getSession } from '@/lib/auth'
 import { sendBarberInviteEmail } from '@/lib/email'
 import { businessWriteBlockResponse, canAddBarber, getEffectiveSubscription } from '@/lib/commercial-permissions'
+import { canLinkExistingUserToBusiness, canListBarbers, canManageBarbers, serializeBarberUser } from '@/lib/barber-access'
 
 export async function GET() {
   const session = await getSession()
-  if (!session || !session.businessId || (session.role !== 'OWNER' && session.role !== 'BRANCH_ADMIN' && session.role !== 'SUPER_ADMIN' && session.role !== 'ROOT_PLATFORM_OWNER')) {
+  if (!session || !session.businessId || !canListBarbers(session.role)) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
 
@@ -37,7 +38,11 @@ export async function GET() {
       ? barbers
       : barbers.map(({ commission: _commission, ...barber }) => barber)
 
-    return NextResponse.json(visibleBarbers, {
+    const safeBarbers = visibleBarbers.map(({ user, ...barber }) => ({
+      ...barber,
+      user: user ? serializeBarberUser(user) : null,
+    }))
+    return NextResponse.json(safeBarbers, {
       headers: {
         'X-Plan-Max-Barbers': String(effectiveMaxBarbers),
         'X-Plan-Name': planName
@@ -51,7 +56,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const session = await getSession()
-  if (!session || !session.businessId || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
+  if (!session || !session.businessId || !canManageBarbers(session.role)) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
   const blocked = await businessWriteBlockResponse(session.businessId)
@@ -140,11 +145,11 @@ export async function POST(request: Request) {
         }, { status: 400 })
       }
 
-      if (existingUser.role === 'OWNER' || existingUser.role === 'SUPER_ADMIN' || existingUser.role === 'ROOT_PLATFORM_OWNER') {
+      if (!canLinkExistingUserToBusiness(existingUser, businessId)) {
         return NextResponse.json({
-          error: 'Este correo pertenece a una cuenta administrativa principal de BarberOS.',
-          code: 'EMAIL_IS_ADMIN'
-        }, { status: 400 })
+          error: 'Esta cuenta ya está vinculada a otro negocio o tiene permisos administrativos.',
+          code: 'USER_BELONGS_TO_ANOTHER_BUSINESS'
+        }, { status: 409 })
       }
 
       // Si el usuario existe pero no tiene barbero en este negocio, crear perfil y vincular
@@ -196,7 +201,7 @@ export async function POST(request: Request) {
       })
 
       return NextResponse.json({
-        barber: { ...barber, user: updatedUser },
+        barber: { ...barber, user: serializeBarberUser(updatedUser) },
         inviteLink,
         message: 'Invitación generada y vinculada a cuenta existente'
       }, { status: 201 })
@@ -232,7 +237,10 @@ export async function POST(request: Request) {
           }
         }
       },
-      include: { user: true, schedules: true }
+      include: {
+        user: { select: { id: true, email: true, password: true, inviteToken: true, inviteExpires: true, isActive: true } },
+        schedules: true
+      }
     })
 
     const inviteLink = getBarberInviteUrl(inviteToken)
@@ -248,7 +256,10 @@ export async function POST(request: Request) {
       console.warn('Aviso: Envío de correo a barbero diferido o simulado:', err)
     })
 
-    return NextResponse.json({ barber, inviteLink }, { status: 201 })
+    return NextResponse.json({
+      barber: { ...barber, user: barber.user ? serializeBarberUser(barber.user) : null },
+      inviteLink
+    }, { status: 201 })
   } catch (error: unknown) {
     console.error("Barber creation failed:", error)
     return NextResponse.json({ error: 'No se pudo crear el barbero. Es posible que el email ya esté en uso o los datos sean inválidos.' }, { status: 500 })
