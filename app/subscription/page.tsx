@@ -380,7 +380,7 @@ export default function SubscriptionPage() {
 
             <div>
               <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                {isSandbox ? 'Modo Sandbox' : currentPlan ? currentPlan.name : 'Prueba Gratuita Premium (30 Días)'}
+                {isSandbox ? 'Modo Sandbox' : isTrial ? 'Prueba gratuita' : currentPlan ? currentPlan.name : 'Prueba Gratuita Premium (30 Días)'}
               </h2>
               <p className="text-xs sm:text-sm text-zinc-400 mt-1">
                 {isTrial
@@ -494,7 +494,7 @@ export default function SubscriptionPage() {
             className="px-4 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-bold text-zinc-700 dark:text-zinc-200 transition-all flex items-center gap-2 cursor-pointer shadow-2xs"
           >
             <Layers size={14} className="text-amber-500" />
-            <span>{showComparison ? 'Ocultar Comparativa' : 'Comparar los 4 Planes'}</span>
+            <span>{showComparison ? 'Ocultar Comparativa' : 'Comparar planes'}</span>
           </button>
         </div>
 
@@ -505,10 +505,10 @@ export default function SubscriptionPage() {
               <div>
                 <h4 className="text-sm font-black uppercase tracking-wider text-zinc-950 dark:text-white flex items-center gap-2">
                   <Sparkles size={14} className="text-amber-500" />
-                  Matriz Comparativa Oficial BarberOS
+                  Compara los planes de BarberOS
                 </h4>
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Límites y capacidades reales respaldados en el backend para cada membresía.
+                  Compara los tres planes de pago y consulta qué incluye Sandbox al vencer tu suscripción.
                 </p>
               </div>
             </div>
@@ -531,7 +531,7 @@ export default function SubscriptionPage() {
                       <span className="text-[10px] text-zinc-500 font-mono">{monthlyLabel(proPlan)}</span>
                     </th>
                     <th className="py-3 px-4 font-bold text-center">
-                      <span className="block text-zinc-900 dark:text-white font-black">Premium VIP</span>
+                      <span className="block text-zinc-900 dark:text-white font-black">Premium</span>
                       <span className="text-[10px] text-zinc-500 font-mono">{monthlyLabel(premiumPlan)}</span>
                     </th>
                   </tr>
@@ -594,7 +594,7 @@ export default function SubscriptionPage() {
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
           {plans.map((plan) => {
-            const isCurrent = !isSandbox && currentPlan?.id === plan.id
+            const isCurrent = !isTrial && !isSandbox && currentPlan?.id === plan.id
             const isPopular = plan.isPopular
 
             return (
@@ -618,7 +618,7 @@ export default function SubscriptionPage() {
                 {!isCurrent && isPopular && (
                   <div className="inline-flex items-center gap-1 w-fit bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[9px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full border border-amber-500/30">
                     <Sparkles size={10} />
-                    MÁS ELEGIDO
+                    RECOMENDADO
                   </div>
                 )}
 
@@ -628,7 +628,7 @@ export default function SubscriptionPage() {
                       {plan.name}
                     </h4>
                     <p className={`text-xs mt-0.5 ${isCurrent ? 'text-zinc-400' : 'text-zinc-500 dark:text-zinc-400'}`}>
-                      Hasta {plan.maxBarbers} barberos y {plan.maxAppointments.toLocaleString()} citas/mes.
+                      Hasta {plan.maxBarbers} barberos y {plan.maxAppointments.toLocaleString('es-CO')} citas/mes.
                     </p>
                   </div>
 
@@ -645,7 +645,7 @@ export default function SubscriptionPage() {
 
                   {/* Lista de características */}
                   <div className={`space-y-2.5 pt-4 border-t text-xs ${isCurrent ? 'border-zinc-800' : 'border-zinc-100 dark:border-zinc-800'}`}>
-                    {plan.features.map((feat, i) => (
+                    {[...(plan.features ?? []).filter(feature => !/funciones premium|whats\s*app/i.test(feature)), ...(plan.maxClients > 0 ? [`Hasta ${plan.maxClients.toLocaleString('es-CO')} clientes registrados`] : [])].map((feat, i) => (
                       <div key={i} className={`flex items-start gap-2 ${isCurrent ? 'text-zinc-300' : 'text-zinc-700 dark:text-zinc-300'}`}>
                         <Check size={14} className="text-amber-500 shrink-0 mt-0.5" />
                         <span>{feat}</span>
