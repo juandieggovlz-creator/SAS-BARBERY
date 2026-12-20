@@ -5,10 +5,12 @@ import { createSession } from '@/lib/auth'
 import { createPersistentSession } from '@/lib/session'
 import { getClientIp } from '@/lib/rate-limit'
 import { notifySentinelBusinessRegistered } from '@/lib/telegram-sentinel'
+import { ensureOwnerCompanyStructure } from '@/lib/owner-company-structure'
+import { resolveGoogleOAuthEndpoints } from '@/lib/google-oauth'
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url)
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || requestUrl.origin
+  const oauthEndpoints = resolveGoogleOAuthEndpoints(requestUrl, process.env.NEXT_PUBLIC_APP_URL)
   const loginUrl = new URL('/login', requestUrl.origin)
 
   const code = requestUrl.searchParams.get('code')
@@ -46,7 +48,7 @@ export async function GET(request: Request) {
     return NextResponse.redirect(loginUrl)
   }
 
-  const redirectUri = `${appUrl}/api/auth/callback/google`
+  const redirectUri = oauthEndpoints.callbackUri
 
   try {
     // 2. Intercambiar code por Access Token con PKCE code_verifier
@@ -150,6 +152,15 @@ export async function GET(request: Request) {
         }
       }
 
+      // Reparar una vinculación empresarial incompleta antes de abrir sesión.
+      // No modifica trialEndsAt existente y permanece dentro de la transacción.
+      if (user.role === 'OWNER' && user.businessId) {
+        const structure = await prisma.$transaction((tx) =>
+          ensureOwnerCompanyStructure(tx, user!.id, user!.businessId!)
+        )
+        user.companyId = structure.companyId
+      }
+
       // Si el usuario tiene MFA habilitado o es ROOT_PLATFORM_OWNER:
       // Exigir segundo factor OBLIGATORIO. Emitir únicamente sesión temporal mfa_pending.
       if (user.role === 'ROOT_PLATFORM_OWNER' || user.mfaEnabled) {
@@ -228,19 +239,13 @@ export async function GET(request: Request) {
     // CASO 2: EL USUARIO NO EXISTE (PRIMERA VEZ CON GOOGLE)
     // ──────────────────────────────────────────────────────────────────────────
     // Se crea nuevo negocio de prueba para dueños de barbería (NUNCA cuentas de Root/SuperAdmin)
-    const tempSlug = `draft-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`
-
-    const { newUser, newBusiness } = await prisma.$transaction(async (tx) => {
-      const newBusiness = await tx.business.create({
-        data: {
-          name: fullName ? `Barbería de ${fullName}` : 'Mi Barbería',
-          slug: tempSlug,
-          email: email,
-          logo: picture,
-          status: 'TRIAL',
-          onboardingCompleted: false,
-        },
-      })
+    const { newUser, newBusiness, company } = await prisma.$transaction(async (tx) => {
+      const now = new Date()
+      const trialEndsAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+      const trialPlan = await tx.plan.findFirst({
+        where: { isActive: true, slug: { contains: 'premium', mode: 'insensitive' } },
+        orderBy: { price: 'desc' },
+      }) ?? await tx.plan.findFirst({ where: { isActive: true }, orderBy: { price: 'desc' } })
 
       const newUser = await tx.user.create({
         data: {
@@ -249,13 +254,47 @@ export async function GET(request: Request) {
           avatar: picture,
           role: 'OWNER',
           googleSub,
-          businessId: newBusiness.id,
           isActive: true,
           lastLoginAt: new Date(),
         },
       })
 
-      return { newUser, newBusiness }
+      const company = await tx.company.create({
+        data: {
+          name: fullName ? `Barbería de ${fullName}` : 'Mi Barbería',
+          ownerId: newUser.id,
+          planId: trialPlan?.id || null,
+          status: 'TRIAL',
+          trialEndsAt,
+          maxBranches: 2,
+          additionalBranchPrice: 50000,
+        },
+      })
+
+      const newBusiness = await tx.business.create({
+        data: {
+          name: company.name,
+          slug: `draft-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+          email,
+          logo: picture,
+          status: 'TRIAL',
+          onboardingCompleted: false,
+          companyId: company.id,
+          isMainBranch: true,
+          planId: trialPlan?.id || null,
+          trialEndsAt,
+          maxBarbers: trialPlan?.maxBarbers ?? 30,
+          maxClients: trialPlan?.maxClients ?? 15000,
+          maxAppointments: trialPlan?.maxAppointments ?? 30000,
+        },
+      })
+
+      await tx.user.update({
+        where: { id: newUser.id },
+        data: { businessId: newBusiness.id, companyId: company.id },
+      })
+
+      return { newUser, newBusiness, company }
     })
 
     const ip = getClientIp(request)
@@ -274,7 +313,7 @@ export async function GET(request: Request) {
       null,
       null,
       true, // needsOnboarding
-      null,
+      company.id,
       persistentSession.sessionId,
       false
     )

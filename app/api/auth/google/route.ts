@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import crypto from 'crypto'
+import { resolveGoogleOAuthEndpoints } from '@/lib/google-oauth'
 
 export async function GET(request: Request) {
   const clientId = process.env.GOOGLE_CLIENT_ID
@@ -12,8 +13,9 @@ export async function GET(request: Request) {
   }
 
   const requestUrl = new URL(request.url)
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || requestUrl.origin
-  const redirectUri = `${appUrl}/api/auth/callback/google`
+  const oauthEndpoints = resolveGoogleOAuthEndpoints(requestUrl, process.env.NEXT_PUBLIC_APP_URL)
+  if (oauthEndpoints.canonicalStartUrl) return NextResponse.redirect(oauthEndpoints.canonicalStartUrl)
+  const redirectUri = oauthEndpoints.callbackUri
 
   // 1. Anti-CSRF State
   const state = crypto.randomUUID()

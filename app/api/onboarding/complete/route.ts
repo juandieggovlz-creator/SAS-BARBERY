@@ -3,6 +3,7 @@ import { getSession, createSession } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { DEFAULT_SCHEDULE, DayScheduleItem } from '@/lib/schedule'
 import { barberNameKey, normalizeBarberName, normalizeInitialBarbers } from '@/lib/initial-barbers'
+import { ensureOwnerCompanyStructure } from '@/lib/owner-company-structure'
 
 export async function POST(request: Request) {
   try {
@@ -86,9 +87,9 @@ export async function POST(request: Request) {
     const trialEndsAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
 
     const defaultPlan = await prisma.plan.findFirst({
-      where: { isActive: true },
+      where: { isActive: true, slug: { contains: 'premium', mode: 'insensitive' } },
       orderBy: { price: 'desc' },
-    })
+    }) ?? await prisma.plan.findFirst({ where: { isActive: true }, orderBy: { price: 'desc' } })
     const submittedBarbers = normalizeInitialBarbers(Array.isArray(barbers) ? barbers : [])
     const initialBarbers = normalizeInitialBarbers([
       ...(ownerWorksAsBarber === true && ownerName
@@ -108,8 +109,24 @@ export async function POST(request: Request) {
     }
 
     // Transacción atómica para actualizar el negocio y crear barberos/servicios iniciales
+    let companyId = session.companyId || null
     await prisma.$transaction(async (tx) => {
-      // 1. Actualizar el negocio con onboarding completado y 30 días de prueba
+      const structure = await ensureOwnerCompanyStructure(tx, session.userId, session.businessId!)
+      companyId = structure.companyId
+      const currentBusiness = await tx.business.findUniqueOrThrow({
+        where: { id: session.businessId! },
+        select: { createdAt: true, trialEndsAt: true, status: true, planId: true },
+      })
+      const preservedTrialEnd = currentBusiness.trialEndsAt ?? (
+        currentBusiness.status === 'TRIAL'
+          ? new Date(currentBusiness.createdAt.getTime() + 30 * 24 * 60 * 60 * 1000)
+          : trialEndsAt
+      )
+      const onboardingPlanId = structure.activeTrial || !currentBusiness.planId
+        ? defaultPlan?.id ?? currentBusiness.planId
+        : currentBusiness.planId
+
+      // Completar onboarding conservando la fecha de prueba ya asignada.
       await tx.business.update({
         where: { id: session.businessId! },
         data: {
@@ -117,13 +134,20 @@ export async function POST(request: Request) {
           slug: finalSlug,
           address: fullAddress,
           phone: phone?.trim() || null,
-          status: 'TRIAL',
+          status: currentBusiness.status,
           onboardingCompleted: true,
-          planId: defaultPlan?.id || null,
-          trialEndsAt: trialEndsAt,
+          planId: onboardingPlanId,
+          trialEndsAt: preservedTrialEnd,
           maxBarbers: defaultPlan?.maxBarbers || 30,
           maxClients: defaultPlan?.maxClients || 15000,
           maxAppointments: defaultPlan?.maxAppointments || 30000,
+        },
+      })
+      await tx.company.update({
+        where: { id: structure.companyId },
+        data: {
+          name: cleanBizName,
+          ...(structure.activeTrial ? { maxBranches: 2 } : {}),
         },
       })
 
@@ -224,7 +248,8 @@ export async function POST(request: Request) {
       session.businessId,
       session.originalOwnerId,
       session.superAdminId,
-      false // onboarding completado
+      false, // onboarding completado
+      companyId
     )
 
     return NextResponse.json({

@@ -4,6 +4,7 @@ import { createSession } from '@/lib/auth'
 import { createPersistentSession } from '@/lib/session'
 import { getClientIp, rateLimitDB, resetRateLimitDB } from '@/lib/rate-limit'
 import bcrypt from 'bcryptjs'
+import { ensureOwnerCompanyStructure } from '@/lib/owner-company-structure'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,6 +66,13 @@ export async function POST(request: Request) {
 
     if (!isMatch) {
       return NextResponse.json({ error: 'Credenciales inválidas' }, { status: 401 })
+    }
+
+    if (user.role === 'OWNER' && user.businessId) {
+      const structure = await prisma.$transaction((tx) =>
+        ensureOwnerCompanyStructure(tx, user.id, user.businessId!)
+      )
+      user.companyId = structure.companyId
     }
 
     // Login exitoso: limpiar historial de intentos fallidos

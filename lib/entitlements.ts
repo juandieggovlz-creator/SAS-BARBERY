@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma'
 import { recordAuditLog } from '@/lib/audit'
+import { isFeatureAvailableDuringTrial } from '@/lib/trial-entitlements'
 
 export type FeatureKey =
   | 'MULTI_BRANCH'
@@ -96,7 +97,15 @@ export async function checkEntitlement(
     // If on Free Trial, all core features are enabled during trial period
     if (isTrial) {
       const trialEndsAt = business.trialEndsAt || business.company?.trialEndsAt
-      if (!trialEndsAt || new Date(trialEndsAt) > new Date()) {
+      if (trialEndsAt && new Date(trialEndsAt) > new Date()) {
+        if (!isFeatureAvailableDuringTrial(feature)) {
+          return {
+            allowed: false,
+            source: 'DENIED',
+            expiresAt: trialEndsAt,
+            reason: 'La automatización de WhatsApp aún no está habilitada',
+          }
+        }
         return {
           allowed: true,
           source: 'TRIAL',

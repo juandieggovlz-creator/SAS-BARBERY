@@ -143,9 +143,9 @@ export async function POST(request: Request) {
 
     // Buscar plan preferente o el más completo para la prueba
     const defaultTrialPlan = await prisma.plan.findFirst({
-      where: { isActive: true },
+      where: { isActive: true, slug: { contains: 'premium', mode: 'insensitive' } },
       orderBy: { price: 'desc' }
-    })
+    }) ?? await prisma.plan.findFirst({ where: { isActive: true }, orderBy: { price: 'desc' } })
     const initialBarberLimit = defaultTrialPlan?.maxBarbers ?? 30
     if (initialBarbers.length > initialBarberLimit) {
       return NextResponse.json({ error: `La prueba permite hasta ${initialBarberLimit} perfiles profesionales.` }, { status: 400 })
@@ -169,9 +169,10 @@ export async function POST(request: Request) {
           name: businessName.trim(),
           ownerId: newUser.id,
           planId: defaultTrialPlan?.id || null,
-          maxBranches: 1,
+          maxBranches: 2,
           additionalBranchPrice: 50000,
-          status: 'ACTIVE'
+          status: 'TRIAL',
+          trialEndsAt,
         }
       })
 
