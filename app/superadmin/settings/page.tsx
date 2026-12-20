@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
+import { TRIAL_DURATION_DAYS } from '@/lib/trial-config'
 import {
   Settings,
   Save,
@@ -398,7 +399,7 @@ export default function SuperAdminSettingsPage() {
                     type="number"
                     min={1}
                     max={90}
-                    value={settings.trial_days || '14'}
+                    value={settings.trial_days || String(TRIAL_DURATION_DAYS)}
                     onChange={e => handleChange('trial_days', e.target.value)}
                     className="w-full mt-1.5 px-4 py-3 bg-zinc-50 border border-zinc-200 rounded-2xl text-xs font-bold text-zinc-900 outline-none focus:border-zinc-950"
                   />

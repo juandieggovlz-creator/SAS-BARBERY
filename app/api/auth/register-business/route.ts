@@ -10,6 +10,7 @@ import { uploadImageFromString } from '@/lib/cloudinary'
 import { notifySentinelBusinessRegistered } from '@/lib/telegram-sentinel'
 import { createEmailVerificationToken } from '@/lib/auth/email-verification'
 import { sendEmailVerificationEmail } from '@/lib/email'
+import { createTrialEndDate } from '@/lib/trial-config'
 
 export async function POST(request: Request) {
   try {
@@ -137,9 +138,9 @@ export async function POST(request: Request) {
     // Format address
     const fullAddress = [address, city, department, country].filter(Boolean).join(', ')
 
-    // ── Calcular 30 días exactos de prueba gratis con todo habilitado a FULL ──
+    // ── Prueba Premium de duración centralizada ──
     const now = new Date()
-    const trialEndsAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+    const trialEndsAt = createTrialEndDate(now)
 
     // Buscar plan preferente o el más completo para la prueba
     const defaultTrialPlan = await prisma.plan.findFirst({

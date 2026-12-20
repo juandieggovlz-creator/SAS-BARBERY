@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { motion } from 'framer-motion'
+import { TRIAL_DURATION_DAYS } from '@/lib/trial-config'
 import { Building2, Scissors, Share2, TrendingUp, Sparkles, ArrowRight, CheckCircle2 } from 'lucide-react'
 import Link from 'next/link'
 
@@ -10,7 +11,7 @@ const steps = [
     step: '01',
     icon: Building2,
     title: 'Registra tu barbería',
-    desc: 'Crea tu cuenta en menos de 2 minutos con el nombre de tu barbería, ciudad y contacto para comenzar tu mes de prueba gratis.',
+    desc: `Crea tu cuenta en menos de 2 minutos con el nombre de tu barbería, ciudad y contacto para comenzar tu prueba Premium de ${TRIAL_DURATION_DAYS} días.`,
     badge: '2 minutos',
     color: 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/20'
   },

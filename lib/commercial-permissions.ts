@@ -2,7 +2,7 @@
  * BarberOS — Motor Central de Permisos Comerciales y Estado de Suscripción
  * 
  * Reglas de negocio:
- * 1. 30 días de prueba gratuita en registro (TRIAL): acceso full a todas las funciones.
+ * 1. Prueba Premium con duración centralizada para registros nuevos.
  * 2. Planes de pago activos:
  *    - Básico ($69.900): 1 sede, hasta 3 barberos, agenda y reservas públicas, caja básica.
  *    - Profesional ($119.900): 1 sede, hasta 10 barberos, WhatsApp, comisiones, caja ciega, reportes avanzados.
@@ -314,7 +314,7 @@ export async function getEffectiveSubscription(businessId: string): Promise<Effe
     }
   }
 
-  // 5. Período de prueba gratuito activo (30 días)
+  // 5. Período de prueba gratuito activo.
   if (lifecycle.isTrial && lifecycle.expiresAt) {
     const end = lifecycle.expiresAt
     const trialMaxBranches = hasBranchException ? branchExceptionMax : (targetPlan?.includedBranches || 2)
@@ -335,7 +335,7 @@ export async function getEffectiveSubscription(businessId: string): Promise<Effe
       statusLabel: `Prueba Gratuita (${lifecycle.daysRemaining} días restantes)`,
       expiresAt: end,
       plan: {
-        name: 'Prueba Gratuita Premium (30 días)',
+        name: 'Prueba Gratuita Premium',
         slug: 'trial',
         price: 0,
         maxBarbers: trialMaxBarbers as any,

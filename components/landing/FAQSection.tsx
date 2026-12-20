@@ -3,6 +3,7 @@
 import React, { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Plus, Minus, HelpCircle, Sparkles } from 'lucide-react'
+import { TRIAL_DURATION_DAYS } from '@/lib/trial-config'
 
 const faqs = [
   {
@@ -26,8 +27,8 @@ const faqs = [
     a: '¡Por supuesto! Comparte el enlace de reservas en tus perfiles de redes sociales y en tu ficha de Google Maps para que tus clientes puedan agendar desde la web.'
   },
   {
-    q: '¿Cómo funciona la prueba gratuita de 1 mes (30 días)? ¿Me cobrarán automáticamente?',
-    a: 'Al registrar tu barbería recibes 1 mes completo (30 días) para probar la agenda, las reservas web y la gestión de tu barbería. Al finalizar el periodo de prueba tú decides si deseas contratar uno de los planes; si decides no continuar, las reservas web se pausan y conservas el acceso al modo manual sin cobros automáticos.'
+    q: `¿Cómo funciona la prueba gratuita de ${TRIAL_DURATION_DAYS} días? ¿Me cobrarán automáticamente?`,
+    a: `Al registrar tu barbería recibes ${TRIAL_DURATION_DAYS} días de acceso Premium para probar la agenda, las reservas web y la gestión de tu barbería. Al finalizar el periodo de prueba tú decides si deseas contratar uno de los planes; si decides no continuar, las reservas web se pausan y conservas el acceso al modo manual sin cobros automáticos.`
   }
 ]
 

@@ -4,6 +4,7 @@ import React from 'react'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
 import { ArrowRight, Sparkles, CheckCircle2, ShieldCheck, Play } from 'lucide-react'
+import { TRIAL_DURATION_DAYS } from '@/lib/trial-config'
 
 export default function FinalCTA() {
   return (
@@ -33,7 +34,7 @@ export default function FinalCTA() {
               <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
               <span className="uppercase tracking-widest text-[10px] font-black">Comienza Hoy Mismo</span>
               <span className="text-zinc-400 dark:text-zinc-600">·</span>
-              <span className="font-semibold text-xs">30 días de prueba</span>
+              <span className="font-semibold text-xs">{TRIAL_DURATION_DAYS} días de prueba</span>
             </div>
 
             {/* Headline */}
@@ -74,7 +75,7 @@ export default function FinalCTA() {
             {/* Bullets */}
             <div className="pt-8 border-t border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-zinc-600 dark:text-zinc-400 font-medium">
               {[
-                '30 días para probar agenda y reservas web',
+                `${TRIAL_DURATION_DAYS} días para probar agenda y reservas web`,
                 'Configuración en 3 minutos',
                 'Cancela cuando quieras',
               ].map((item, i) => (

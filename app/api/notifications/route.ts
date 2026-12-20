@@ -92,7 +92,7 @@ export async function GET() {
               ? `⏳ Te quedan ${diffDays === 0 ? 'pocas horas' : `${diffDays} día${diffDays > 1 ? 's' : ''}`} de prueba gratis`
               : `⏳ Tu suscripción vence en ${diffDays === 0 ? 'pocas horas' : `${diffDays} día${diffDays > 1 ? 's' : ''}`}`,
             message: isTrial
-              ? `Tu mes gratis a FULL vence el ${formattedTarget}. Activa tu plan para no perder el acceso a la plataforma.`
+              ? `Tu prueba Premium vence el ${formattedTarget}. Activa tu plan para conservar el acceso a las funciones de tu plan.`
               : `Tu membresía en ${business.plan?.name || 'BarberOS'} finaliza el ${formattedTarget}. Renueva tu plan para continuar sin interrupciones.`,
             category: 'system',
             timestamp: now.toISOString(),

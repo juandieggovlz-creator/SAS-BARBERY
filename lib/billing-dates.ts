@@ -279,7 +279,7 @@ export function evaluateSubscriptionLifecycle(params: {
     }
   }
 
-  // 3. Período de prueba gratuito activo (30 días)
+  // 3. Período de prueba gratuito activo.
   if (trialEnd && trialEnd.getTime() > now.getTime() && (businessStatus === 'TRIAL' || !isPaidPlan)) {
     const diffMs = trialEnd.getTime() - now.getTime()
     const daysRemaining = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)))

@@ -32,6 +32,7 @@ import {
 } from 'lucide-react'
 import { getPublicPageUrl, getBookingUrl } from '@/lib/url'
 import AnnouncementsBanner from '@/components/owner/AnnouncementsBanner'
+import { getTrialDurationDays, TRIAL_DURATION_DAYS } from '@/lib/trial-config'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -381,8 +382,9 @@ export default function OwnerDashboardPage() {
   const daysLeft = businessProfile?.daysLeft != null
     ? businessProfile.daysLeft
     : trialEnd ? Math.max(0, Math.ceil((trialEnd.getTime() - Date.now()) / (1000 * 60 * 60 * 24))) : null
-  // Progress 0-100 (100 = full 30 days left, 0 = expired)
-  const trialProgress = daysLeft != null ? Math.min(100, Math.round((daysLeft / 30) * 100)) : null
+  // Derive the denominator from stored dates so legacy trial periods stay accurate.
+  const trialDurationDays = trialEnd ? getTrialDurationDays(trialStart, trialEnd) : TRIAL_DURATION_DAYS
+  const trialProgress = daysLeft != null ? Math.min(100, Math.round((daysLeft / trialDurationDays) * 100)) : null
 
   const PRESETS: { key: DatePreset; label: string }[] = [
     { key: 'today', label: 'Hoy' },
@@ -397,7 +399,7 @@ export default function OwnerDashboardPage() {
     <div className="space-y-6 pb-10">
       <AnnouncementsBanner />
 
-      {/* ── BANNER DESTACADO DE BIENVENIDA / MES GRATIS A FULL ── */}
+      {/* ── BANNER DE PRUEBA PREMIUM ── */}
       {isTrialActive && (
         <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-zinc-950 via-zinc-900 to-black text-white p-6 sm:p-7 border border-amber-500/30 shadow-xl">
           <div className="absolute -top-12 -right-12 w-48 h-48 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -422,14 +424,14 @@ export default function OwnerDashboardPage() {
               </div>
 
               <h2 className="text-lg sm:text-xl md:text-2xl font-black tracking-tight text-white">
-                ¡Bienvenido a BarberOS! Has activado tu mes gratis con todo el sistema habilitado.
+                ¡Bienvenido a BarberOS! Has activado tu prueba Premium con el sistema habilitado.
               </h2>
 
               <p className="text-xs sm:text-sm text-zinc-300 font-medium leading-relaxed">
                 Tienes acceso ilimitado a barberos, reservas online, reportes de comisiones y tu página web personalizada.
                 <span className="block text-zinc-400 text-xs mt-1">
                   📅 Inicio: <strong className="text-zinc-200">{trialStart.toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' })}</strong>
-                  {' · '}Finaliza: <strong className={daysLeft !== null && daysLeft <= 7 ? 'text-rose-300' : 'text-amber-300'}>{trialEnd ? trialEnd.toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '30 días'}</strong>
+                  {' · '}Finaliza: <strong className={daysLeft !== null && daysLeft <= 7 ? 'text-rose-300' : 'text-amber-300'}>{trialEnd ? trialEnd.toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' }) : `${TRIAL_DURATION_DAYS} días`}</strong>
                 </span>
               </p>
 
@@ -439,7 +441,7 @@ export default function OwnerDashboardPage() {
                   <div className="flex justify-between text-[9px] font-black uppercase tracking-wider mb-1">
                     <span className="text-zinc-500">Progreso del periodo</span>
                     <span className={daysLeft !== null && daysLeft <= 7 ? 'text-rose-400' : 'text-amber-400'}>
-                      {daysLeft === 0 ? 'Expirado' : `${daysLeft}/30 días`}
+                      {daysLeft === 0 ? 'Expirado' : `${daysLeft}/${trialDurationDays} días`}
                     </span>
                   </div>
                   <div className="w-full bg-zinc-800 rounded-full h-1.5 overflow-hidden">

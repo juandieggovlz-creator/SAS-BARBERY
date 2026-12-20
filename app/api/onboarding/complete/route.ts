@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { DEFAULT_SCHEDULE, DayScheduleItem } from '@/lib/schedule'
 import { barberNameKey, normalizeBarberName, normalizeInitialBarbers } from '@/lib/initial-barbers'
 import { ensureOwnerCompanyStructure } from '@/lib/owner-company-structure'
+import { createTrialEndDate, LEGACY_TRIAL_FALLBACK_DAYS } from '@/lib/trial-config'
 
 export async function POST(request: Request) {
   try {
@@ -82,9 +83,9 @@ export async function POST(request: Request) {
       finalSlug = `${baseSlug}-${Math.floor(100 + Math.random() * 900)}`
     }
 
-    // Calcular exactamente 30 días de prueba gratuita a FULL
+    // Calcular la duración centralizada de prueba para nuevos registros.
     const now = new Date()
-    const trialEndsAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+    const trialEndsAt = createTrialEndDate(now)
 
     const defaultPlan = await prisma.plan.findFirst({
       where: { isActive: true, slug: { contains: 'premium', mode: 'insensitive' } },
@@ -119,7 +120,7 @@ export async function POST(request: Request) {
       })
       const preservedTrialEnd = currentBusiness.trialEndsAt ?? (
         currentBusiness.status === 'TRIAL'
-          ? new Date(currentBusiness.createdAt.getTime() + 30 * 24 * 60 * 60 * 1000)
+          ? new Date(currentBusiness.createdAt.getTime() + LEGACY_TRIAL_FALLBACK_DAYS * 24 * 60 * 60 * 1000)
           : trialEndsAt
       )
       const onboardingPlanId = structure.activeTrial || !currentBusiness.planId

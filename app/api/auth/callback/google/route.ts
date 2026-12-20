@@ -7,6 +7,7 @@ import { getClientIp } from '@/lib/rate-limit'
 import { notifySentinelBusinessRegistered } from '@/lib/telegram-sentinel'
 import { ensureOwnerCompanyStructure } from '@/lib/owner-company-structure'
 import { resolveGoogleOAuthEndpoints } from '@/lib/google-oauth'
+import { createTrialEndDate } from '@/lib/trial-config'
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url)
@@ -241,7 +242,7 @@ export async function GET(request: Request) {
     // Se crea nuevo negocio de prueba para dueños de barbería (NUNCA cuentas de Root/SuperAdmin)
     const { newUser, newBusiness, company } = await prisma.$transaction(async (tx) => {
       const now = new Date()
-      const trialEndsAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+      const trialEndsAt = createTrialEndDate(now)
       const trialPlan = await tx.plan.findFirst({
         where: { isActive: true, slug: { contains: 'premium', mode: 'insensitive' } },
         orderBy: { price: 'desc' },

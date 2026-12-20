@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import { TRIAL_DURATION_DAYS } from '@/lib/trial-config'
 import LegalLayout from '@/components/legal/LegalLayout'
 import { getLegalDocBySlug } from '@/lib/legal-documents'
 import { RotateCcw, Clock, AlertCircle, DollarSign, Calendar, ShieldAlert } from 'lucide-react'
@@ -73,7 +74,7 @@ export default function CancelacionReembolsosPage() {
           </p>
           <ul className="list-disc pl-5 space-y-1.5 text-xs">
             <li><strong>Cancelación voluntaria en cualquier momento:</strong> El propietario puede pausar o cancelar la renovación de su plan desde el panel en <code className="font-mono text-zinc-800 dark:text-zinc-200">/subscription</code> sin penalidades ni cláusulas de permanencia forzosa.</li>
-            <li><strong>Periodo de prueba gratuito (14 días):</strong> Todo nuevo negocio dispone de 14 días de prueba completa sin necesidad de ingresar tarjeta de crédito. Si no adquiere un plan al término del periodo, el servicio se suspende pacíficamente sin cobro retroactivo.</li>
+            <li><strong>Periodo de prueba gratuito ({TRIAL_DURATION_DAYS} días):</strong> Todo nuevo negocio dispone de {TRIAL_DURATION_DAYS} días de prueba Premium sin necesidad de ingresar tarjeta de crédito. Si no adquiere un plan al término del periodo, el servicio pasa a Sandbox sin cobro retroactivo.</li>
             <li><strong>Política de no-reembolso sobre periodos devengados:</strong> Los pagos mensuales corresponden al acceso continuado a la infraestructura cloud durante el mes contratado. No se realizan reembolsos proporcionales por días no utilizados una vez iniciado el ciclo mensual.</li>
           </ul>
         </section>

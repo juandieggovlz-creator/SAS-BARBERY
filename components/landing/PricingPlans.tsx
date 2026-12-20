@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
 import { Check, Sparkles, ArrowRight, ShieldCheck } from 'lucide-react'
+import { TRIAL_DURATION_DAYS } from '@/lib/trial-config'
 
 interface PlanData {
   id: string
@@ -67,7 +68,7 @@ export default function PricingPlans() {
             <Sparkles className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
             <span className="uppercase tracking-wider font-black text-[10px]">Inversión Transparente</span>
             <span className="text-zinc-400 dark:text-zinc-600">·</span>
-            <span className="font-medium text-xs">30 días de prueba</span>
+            <span className="font-medium text-xs">{TRIAL_DURATION_DAYS} días de prueba</span>
           </div>
 
           <h2
@@ -81,7 +82,7 @@ export default function PricingPlans() {
           </h2>
 
           <p className="text-base sm:text-lg text-zinc-600 dark:text-zinc-400 font-normal leading-relaxed">
-            Sin contratos forzosos. Prueba gratis <strong>30 días con agenda y reservas web</strong> y elige el plan ideal para tu equipo.
+            Sin contratos forzosos. Prueba gratis <strong>{TRIAL_DURATION_DAYS} días con agenda y reservas web</strong> y elige el plan ideal para tu equipo.
           </p>
 
           {/* Billing Switcher */}
@@ -192,7 +193,7 @@ export default function PricingPlans() {
                       : 'bg-white dark:bg-white/[0.04] hover:bg-zinc-100 dark:hover:bg-white/[0.08] text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-white/10 active:scale-[0.97]'
                   }`}
                 >
-                  <span>Comenzar prueba de 30 días</span>
+                  <span>Comenzar prueba de {TRIAL_DURATION_DAYS} días</span>
                   <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
                 </Link>
               </div>

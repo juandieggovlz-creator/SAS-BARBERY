@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { motion } from 'framer-motion'
+import { TRIAL_DURATION_DAYS } from '@/lib/trial-config'
 import { 
   Smartphone, 
   Share2, 
@@ -18,7 +19,7 @@ const integrations = [
 ]
 
 const stats = [
-  { value: '30 Días', label: 'Prueba gratuita' },
+  { value: `${TRIAL_DURATION_DAYS} Días`, label: 'Prueba gratuita' },
   { value: '< 3 min', label: 'Puesta en marcha' },
   { value: '100%', label: 'Control de comisiones y caja' },
   { value: '24/7', label: 'Portal de reservas activo' },

@@ -1,4 +1,5 @@
 import { getCanonicalAppUrl } from '@/lib/url'
+import { TRIAL_DURATION_DAYS } from '@/lib/trial-config'
 import type { Metadata, Viewport } from "next";
 import { Inter, Geist_Mono } from "next/font/google";
 import "./globals.css";
@@ -30,7 +31,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(appBaseUrl),
   title: "BarberOS – El Sistema Operativo para Barberías Profesionales",
-  description: "Gestiona reservas online, finanzas, comisiones, agenda y la página web de tu barbería desde una sola plataforma. Prueba gratis 1 mes.",
+  description: `Gestiona reservas online, finanzas, comisiones, agenda y la página web de tu barbería desde una sola plataforma. Prueba Premium gratis ${TRIAL_DURATION_DAYS} días.`,
   keywords: "barbería software, gestión barbería, reservas online barbería, sistema barbería Colombia",
   icons: {
     icon: [

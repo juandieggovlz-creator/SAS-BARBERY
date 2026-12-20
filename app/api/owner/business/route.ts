@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { isValidTimeZone } from '@/lib/timezone'
 import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
+import { LEGACY_TRIAL_FALLBACK_DAYS } from '@/lib/trial-config'
 
 export async function GET() {
   const session = await getSession()
@@ -20,7 +21,7 @@ export async function GET() {
 
     // ── Auto-set trialEndsAt if missing (for legacy accounts) ──
     if (!business.trialEndsAt) {
-      const trialEndsAt = new Date(business.createdAt.getTime() + 30 * 24 * 60 * 60 * 1000)
+      const trialEndsAt = new Date(business.createdAt.getTime() + LEGACY_TRIAL_FALLBACK_DAYS * 24 * 60 * 60 * 1000)
       business = await prisma.business.update({
         where: { id: business.id },
         data: {

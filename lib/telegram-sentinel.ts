@@ -7,6 +7,7 @@
 
 import { prisma } from '@/lib/prisma'
 import { recordAuditLog } from '@/lib/audit'
+import { TRIAL_DURATION_DAYS } from '@/lib/trial-config'
 import {
   sendTelegramMessage,
   editTelegramMessage,
@@ -764,6 +765,7 @@ export async function notifySentinelBusinessRegistered(params: {
       `<b>Propietario:</b> <code>${params.ownerEmail}</code>\n` +
       `<b>Dirección:</b> ${params.address || 'No especificada'}\n` +
       `<b>Teléfono:</b> ${params.phone || 'No especificado'}\n` +
+      `<b>Prueba Premium:</b> ${TRIAL_DURATION_DAYS} días\n` +
       (params.origin ? `<b>Origen:</b> ${params.origin}\n` : '')
 
     return await sendSentinelNotification({

@@ -201,7 +201,7 @@ export default function OnboardingPage() {
     }
   }
 
-  // Submit and activate 30-day trial
+  // Submit and activate the configured Premium trial
   const handleSubmitFinal = async () => {
     setLoading(true)
 
@@ -648,14 +648,14 @@ export default function OnboardingPage() {
                   </p>
                 </div>
 
-                {/* Banner 30 días gratis */}
+                {/* Banner de prueba Premium */}
                 <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/15 via-amber-400/10 to-transparent border border-amber-500/30 flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-amber-400 text-zinc-950 flex items-center justify-center shrink-0">
                     <Sparkles className="w-5 h-5" />
                   </div>
                   <div>
                     <h4 className="text-xs font-black uppercase tracking-wider text-amber-300">
-                      Mes Completo Gratis Activado (30 días)
+                      Prueba Premium activada
                     </h4>
                     <p className="text-xs text-zinc-300 mt-0.5">
                       Tendrás acceso ilimitado a todas las funciones profesionales de BarberOS sin restricciones.

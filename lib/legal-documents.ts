@@ -6,6 +6,8 @@
  * y estándares de transparencia de BarberOS.
  */
 
+import { TRIAL_DURATION_DAYS } from '@/lib/trial-config'
+
 export interface LegalDocMeta {
   id: string
   slug: string
@@ -21,7 +23,6 @@ export interface LegalDocMeta {
   status: 'VIGENTE' | 'ACTUALIZADO' | 'EN_REVISION'
   iconName: string
 }
-
 export const LEGAL_DOCUMENTS: LegalDocMeta[] = [
   {
     id: 'terminos-y-condiciones',
@@ -122,7 +123,7 @@ export const LEGAL_DOCUMENTS: LegalDocMeta[] = [
     shortTitle: 'Suscripciones y Pagos',
     category: 'OPERACIONES',
     categoryLabel: 'Operaciones & Pagos',
-    description: 'Condiciones de cobro de membresías mensuales BarberOS, periodo de prueba gratuito de 14 días y reglas de suspensión.',
+    description: `Condiciones de cobro de membresías mensuales BarberOS, periodo de prueba gratuito de ${TRIAL_DURATION_DAYS} días y reglas de suspensión.`,
     version: '2.0-CO',
     effectiveDate: '14 de Noviembre de 2026',
     status: 'VIGENTE',
@@ -169,4 +170,3 @@ export function getLegalDocBySlug(slug: string): LegalDocMeta | undefined {
       (doc.aliases && doc.aliases.some((a) => a.replace(/^\//, '') === cleanSlug))
   )
 }
-

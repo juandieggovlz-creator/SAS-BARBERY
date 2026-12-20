@@ -2,12 +2,13 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { recordAuditLog } from '@/lib/audit'
+import { TRIAL_DURATION_DAYS } from '@/lib/trial-config'
 
 const DEFAULT_SETTINGS: Record<string, { value: string; description: string }> = {
   platform_name: { value: 'BarberOS', description: 'Nombre oficial de la plataforma' },
   support_email: { value: 'barberos.contacto@gmail.com', description: 'Correo de soporte y contacto oficial' },
   support_whatsapp: { value: '+57 324 2063393', description: 'Línea directa de WhatsApp' },
-  trial_days: { value: '14', description: 'Días de prueba gratuita para nuevas barberías' },
+  trial_days: { value: String(TRIAL_DURATION_DAYS), description: 'Días de prueba gratuita para nuevas barberías' },
   currency: { value: 'COP', description: 'Moneda predeterminada del sistema' },
   maintenance_mode: { value: 'false', description: 'Activar modo mantenimiento en el SaaS' },
   allow_new_registrations: { value: 'true', description: 'Permitir registro de nuevas barberías' },

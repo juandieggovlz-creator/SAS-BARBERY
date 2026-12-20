@@ -356,7 +356,7 @@ export default function SubscriptionPage() {
                 {data.isInGracePeriod
                   ? `En Período de Gracia (${data.graceDaysRemaining} días)`
                   : isTrial
-                  ? 'Mes de Prueba Gratis (30 Días)'
+                  ? 'Prueba Premium'
                   : isSandbox
                   ? 'Modo Sandbox Activo'
                   : business.status === 'ACTIVE'
@@ -380,7 +380,7 @@ export default function SubscriptionPage() {
 
             <div>
               <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                {isSandbox ? 'Modo Sandbox' : isTrial ? 'Prueba gratuita' : currentPlan ? currentPlan.name : 'Prueba Gratuita Premium (30 Días)'}
+                {isSandbox ? 'Modo Sandbox' : isTrial ? 'Prueba Premium' : currentPlan ? currentPlan.name : 'Prueba Gratuita Premium'}
               </h2>
               <p className="text-xs sm:text-sm text-zinc-400 mt-1">
                 {isTrial
@@ -438,7 +438,7 @@ export default function SubscriptionPage() {
             </div>
             <p className="text-[11px] text-zinc-400">
               {isTrial
-                ? 'Prueba 30 días con reservas públicas online, página web y catálogo completo.'
+                ? 'Prueba Premium con reservas públicas online, página web y catálogo completo.'
                 : isSandbox
                 ? 'Sin cobros mensuales. Puedes solicitar un plan oficial en cualquier momento.'
                 : 'Facturación directa sin contratos forzosos.'}

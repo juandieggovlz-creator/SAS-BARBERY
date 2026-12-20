@@ -1,6 +1,5 @@
 import type { Prisma } from '@prisma/client'
-
-const TRIAL_DAYS = 30
+import { LEGACY_TRIAL_FALLBACK_DAYS } from '@/lib/trial-config'
 
 export async function ensureOwnerCompanyStructure(
   tx: Prisma.TransactionClient,
@@ -26,7 +25,7 @@ export async function ensureOwnerCompanyStructure(
 
   const now = new Date()
   const inferredTrialEnd = business.status === 'TRIAL'
-    ? new Date(business.createdAt.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000)
+    ? new Date(business.createdAt.getTime() + LEGACY_TRIAL_FALLBACK_DAYS * 24 * 60 * 60 * 1000)
     : null
   const trialEndsAt = business.trialEndsAt ?? inferredTrialEnd
   const activeTrial = business.status === 'TRIAL' && Boolean(trialEndsAt && trialEndsAt > now)
