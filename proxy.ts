@@ -262,6 +262,7 @@ export async function proxy(request: NextRequest) {
   if (isOwnerDashboardRoute || isOwnerApi) {
     // Allow barbers to access shared endpoints used in their dashboard
     const isSharedApi = 
+      pathname === '/api/appointments' ||
       pathname.startsWith('/api/chat') || 
       pathname.startsWith('/api/notifications') || 
       pathname.startsWith('/api/notes') ||
