@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getSession, createSession } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { DEFAULT_SCHEDULE, DayScheduleItem } from '@/lib/schedule'
+import { barberNameKey, normalizeBarberName, normalizeInitialBarbers } from '@/lib/initial-barbers'
 
 export async function POST(request: Request) {
   try {
@@ -19,6 +20,8 @@ export async function POST(request: Request) {
       address,
       phone,
       barbers, // string[] o { name: string }[]
+      ownerWorksAsBarber,
+      ownerBarberName,
       schedule, // DayScheduleItem[]
     } = body
 
@@ -32,6 +35,17 @@ export async function POST(request: Request) {
 
     if (!city || !city.trim()) {
       return NextResponse.json({ error: 'La ciudad es obligatoria.' }, { status: 400 })
+    }
+
+    const ownerAccount = ownerWorksAsBarber === true
+      ? await prisma.user.findUnique({
+          where: { id: session.userId },
+          select: { name: true, phoneNumber: true },
+        })
+      : null
+    const ownerName = normalizeBarberName(ownerBarberName) || normalizeBarberName(ownerAccount?.name)
+    if (ownerWorksAsBarber === true && !ownerName) {
+      return NextResponse.json({ error: 'Escribe el nombre del perfil profesional del propietario.' }, { status: 400 })
     }
 
     const cleanBizName = businessName.trim()
@@ -129,21 +143,41 @@ export async function POST(request: Request) {
         })
       }
 
-      // 3. Crear barberos iniciales si fueron especificados
-      if (Array.isArray(barbers) && barbers.length > 0) {
-        for (const b of barbers) {
-          const barberName = typeof b === 'string' ? b.trim() : (b?.name ? String(b.name).trim() : '')
-          if (barberName) {
-            await tx.barber.create({
-              data: {
-                name: barberName,
-                businessId: session.businessId!,
-                specialty: 'Barbero Profesional',
-                status: 'ACTIVE',
-              },
-            })
-          }
-        }
+      // Crear perfiles profesionales sin cambiar el rol ni crear cuentas de acceso.
+      const submittedBarbers = normalizeInitialBarbers(Array.isArray(barbers) ? barbers : [])
+      const initialBarbers = normalizeInitialBarbers([
+        ...(ownerWorksAsBarber === true && ownerName
+          ? [{ name: ownerName, phone: ownerAccount?.phoneNumber || undefined, specialty: 'Barbero Profesional' }]
+          : []),
+        ...submittedBarbers,
+      ])
+      const existingBarbers = await tx.barber.findMany({
+        where: { businessId: session.businessId! },
+        select: { name: true },
+      })
+      const existingNames = new Set(existingBarbers.map((barber) => barberNameKey(barber.name)))
+      const scheduleList: DayScheduleItem[] = Array.isArray(schedule) && schedule.length > 0 ? schedule : DEFAULT_SCHEDULE
+
+      for (const profile of initialBarbers) {
+        if (existingNames.has(barberNameKey(profile.name))) continue
+        const barber = await tx.barber.create({
+          data: {
+            name: profile.name,
+            phone: profile.phone || null,
+            businessId: session.businessId!,
+            specialty: profile.specialty || 'Barbero Profesional',
+            status: 'ACTIVE',
+          },
+        })
+        await tx.barberSchedule.createMany({
+          data: scheduleList.map((item) => ({
+            barberId: barber.id,
+            dayOfWeek: item.dayIndex,
+            startTime: item.openTime || '08:00',
+            endTime: item.closeTime || '20:00',
+            isWorking: item.isOpen !== false,
+          })),
+        })
       }
 
       // 4. Crear servicios base si no existen
@@ -170,7 +204,7 @@ export async function POST(request: Request) {
           })
         }
       }
-    })
+    }, { timeout: 15000 })
 
     // 5. Renovar la sesión del usuario con needsOnboarding = false
     await createSession(

@@ -23,6 +23,7 @@ import {
   Clock,
   Copy,
   Plus,
+  Pencil,
   Trash2,
   Sun,
   Moon,
@@ -38,6 +39,7 @@ import BrandLogo from '@/components/ui/BrandLogo'
 import { getPublicPageUrl } from '@/lib/url'
 import { useTheme } from '@/lib/theme'
 import ThemeToggle from '@/components/ui/ThemeToggle'
+import { barberNameKey, normalizeBarberName, normalizeInitialBarbers, InitialBarberProfile } from '@/lib/initial-barbers'
 
 type PresetColor = {
   id: string
@@ -107,7 +109,13 @@ export default function RegisterWizardPage() {
   const [barberName, setBarberName] = useState('')
   const [barberSpecialty, setBarberSpecialty] = useState('Fade Master')
   const [barberPhone, setBarberPhone] = useState('')
-  const [barberEmail, setBarberEmail] = useState('')
+  const [barbers, setBarbers] = useState<InitialBarberProfile[]>([])
+  const [ownerWorksAsBarber, setOwnerWorksAsBarber] = useState(false)
+  const [ownerBarberName, setOwnerBarberName] = useState('')
+  const [editingBarberIndex, setEditingBarberIndex] = useState<number | null>(null)
+  const [editingBarberName, setEditingBarberName] = useState('')
+  const [editingBarberSpecialty, setEditingBarberSpecialty] = useState('')
+  const [editingBarberPhone, setEditingBarberPhone] = useState('')
 
   // Step 7: Completed Data
   const [createdBusiness, setCreatedBusiness] = useState<{ id: string; name: string; slug: string } | null>(null)
@@ -194,6 +202,42 @@ export default function RegisterWizardPage() {
     setServices(prev => prev.filter((_, i) => i !== index))
   }
 
+  const handleAddBarber = () => {
+    const name = normalizeBarberName(barberName)
+    if (!name) return
+    const key = barberNameKey(name)
+    if (barbers.some(barber => barberNameKey(barber.name) === key) ||
+      (ownerWorksAsBarber && barberNameKey(ownerBarberName || fullName) === key)) {
+      toast.error('Ya existe un perfil profesional con ese nombre')
+      return
+    }
+    setBarbers(current => normalizeInitialBarbers([...current, {
+      name,
+      specialty: barberSpecialty,
+      phone: barberPhone,
+    }]))
+    setBarberName('')
+    setBarberPhone('')
+  }
+
+  const handleSaveBarber = (indexToSave: number) => {
+    const name = normalizeBarberName(editingBarberName)
+    const key = barberNameKey(name)
+    if (!name) {
+      toast.error('Escribe un nombre válido para el perfil profesional')
+      return
+    }
+    if (barbers.some((barber, index) => index !== indexToSave && barberNameKey(barber.name) === key) ||
+      (ownerWorksAsBarber && barberNameKey(ownerBarberName || fullName) === key)) {
+      toast.error('Ya existe un perfil profesional con ese nombre')
+      return
+    }
+    setBarbers(current => current.map((barber, index) => index === indexToSave
+      ? { ...barber, name, specialty: editingBarberSpecialty, phone: editingBarberPhone }
+      : barber))
+    setEditingBarberIndex(null)
+  }
+
   // Next Step Validations
   const handleNext = () => {
     if (step === 1) {
@@ -264,7 +308,46 @@ export default function RegisterWizardPage() {
   }
 
   // Submit complete wizard to backend
-  const handleCompleteRegistration = async (skipBarber = false) => {
+  const handleCompleteRegistration = async () => {
+    const confirmedBarbers = [...barbers]
+    if (editingBarberIndex !== null) {
+      const editedName = normalizeBarberName(editingBarberName)
+      const editedKey = barberNameKey(editedName)
+      if (!editedName) {
+        toast.error('Escribe un nombre válido o cancela la edición para continuar')
+        return
+      }
+      if (confirmedBarbers.some((barber, index) => index !== editingBarberIndex && barberNameKey(barber.name) === editedKey) ||
+        (ownerWorksAsBarber && barberNameKey(ownerBarberName || fullName) === editedKey)) {
+        toast.error('Ya existe un perfil profesional con ese nombre')
+        return
+      }
+      confirmedBarbers[editingBarberIndex] = {
+        ...confirmedBarbers[editingBarberIndex],
+        name: editedName,
+        specialty: editingBarberSpecialty,
+        phone: editingBarberPhone,
+      }
+    }
+    const pendingName = normalizeBarberName(barberName)
+    const pendingKey = barberNameKey(pendingName)
+    const pendingDuplicate = pendingName && (
+      confirmedBarbers.some(barber => barberNameKey(barber.name) === pendingKey) ||
+      (ownerWorksAsBarber && barberNameKey(ownerBarberName || fullName) === pendingKey)
+    )
+    if (pendingDuplicate) {
+      toast.error('Ese nombre ya está en la lista. Edita el perfil existente o cambia el nombre pendiente.')
+      return
+    }
+    const pendingBarber = normalizeInitialBarbers([{
+      name: barberName,
+      specialty: barberSpecialty,
+      phone: barberPhone,
+    }])
+    const finalBarbers = normalizeInitialBarbers([...confirmedBarbers, ...pendingBarber])
+    setBarbers(finalBarbers)
+    setEditingBarberIndex(null)
+
     setLoading(true)
 
     const payload = {
@@ -289,12 +372,9 @@ export default function RegisterWizardPage() {
       acceptedTerms: true,
       termsVersion: '1.0',
       termsAcceptedAt: new Date().toISOString(),
-      firstBarber: skipBarber || !barberName.trim() ? null : {
-        name: barberName.trim(),
-        specialty: barberSpecialty.trim(),
-        phone: barberPhone.trim(),
-        email: barberEmail.trim()
-      }
+      barbers: finalBarbers,
+      ownerWorksAsBarber,
+      ownerBarberName: ownerBarberName || fullName.trim(),
     }
 
     try {
@@ -1618,10 +1698,10 @@ export default function RegisterWizardPage() {
                     <span>Paso 6 de 6 · Equipo Inicial</span>
                   </motion.div>
                   <h2 className="text-2xl sm:text-3xl font-black text-text-primary tracking-tight">
-                    Agrega tu primer barbero
+                    Configura perfiles profesionales
                   </h2>
                   <p className="text-sm text-text-secondary">
-                    Puedes agregar a tu primer estilista o saltar este paso si eres el único que atiende o prefieres agregarlos después en tu panel.
+                    Los perfiles aparecen en la agenda y las reservas. No crean cuentas de acceso. Puedes terminar sin barberos y agregarlos después desde el panel.
                   </p>
                 </motion.div>
 
@@ -1631,9 +1711,29 @@ export default function RegisterWizardPage() {
                   transition={{ duration: 0.4, delay: 0.15 }}
                   className="p-6 rounded-2xl glass border-border-subtle space-y-4"
                 >
+                  <label className="flex items-start gap-3 rounded-xl border border-border-subtle bg-surface-2 p-4 text-sm text-text-primary">
+                    <input
+                      type="checkbox"
+                      checked={ownerWorksAsBarber}
+                      onChange={(event) => {
+                        const checked = event.target.checked
+                        if (checked && barbers.some(barber => barberNameKey(barber.name) === barberNameKey(ownerBarberName || fullName))) {
+                          toast.error('Tu perfil ya aparece en la lista de barberos')
+                          return
+                        }
+                        if (checked && !ownerBarberName) setOwnerBarberName(fullName.trim())
+                        setOwnerWorksAsBarber(checked)
+                      }}
+                      className="mt-0.5 h-4 w-4 accent-amber-500"
+                    />
+                    <span>
+                      <span className="block font-bold">También trabajo como barbero</span>
+                      <span className="mt-1 block text-xs text-text-secondary">Crea un perfil profesional del propietario. Tu cuenta de acceso seguirá siendo de propietario.</span>
+                    </span>
+                  </label>
                   <div>
                     <label className="block text-xs font-black uppercase tracking-wider text-text-tertiary mb-2">
-                      Nombre del Barbero
+                      Nombre del perfil profesional
                     </label>
                     <div className="relative">
                       <motion.div className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-text-muted" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.1 }}>
@@ -1643,11 +1743,21 @@ export default function RegisterWizardPage() {
                         type="text"
                         value={barberName}
                         onChange={(e) => setBarberName(e.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            handleAddBarber()
+                          }
+                        }}
                         placeholder="Ej. Carlos 'The Blade' Ruiz"
                         className="input-base !pl-11 !pr-4"
                       />
                     </div>
                   </div>
+
+                  <button type="button" onClick={handleAddBarber} className="inline-flex items-center justify-center gap-2 rounded-xl border border-border-default bg-surface-2 px-4 py-2.5 text-xs font-bold text-text-primary transition-colors hover:bg-surface-3">
+                    <Plus className="h-4 w-4" aria-hidden="true" /> Agregar perfil
+                  </button>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
@@ -1678,6 +1788,58 @@ export default function RegisterWizardPage() {
                   </div>
                 </motion.div>
 
+                {(ownerWorksAsBarber || barbers.length > 0) && (
+                  <div className="space-y-2" aria-label="Perfiles profesionales confirmados">
+                    {ownerWorksAsBarber && (
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                        <div className="min-w-0 flex-1">
+                          <input
+                            value={ownerBarberName || fullName}
+                            onChange={(event) => setOwnerBarberName(event.target.value)}
+                            aria-label="Nombre del perfil profesional del propietario"
+                            className="input-base w-full"
+                          />
+                          <span className="text-[10px] font-bold text-amber-600 dark:text-amber-300">Perfil profesional del propietario</span>
+                        </div>
+                        <button type="button" onClick={() => setOwnerWorksAsBarber(false)} className="p-2 text-text-secondary hover:text-red-500" aria-label="Quitar perfil profesional del propietario">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                    {barbers.map((barber, index) => (
+                      <div key={`${barber.name}-${index}`} className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-2 p-3">
+                      {editingBarberIndex === index ? (
+                          <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-3">
+                            <input autoFocus value={editingBarberName} onChange={(event) => setEditingBarberName(event.target.value)} aria-label="Editar nombre del perfil profesional" className="input-base min-w-0" />
+                            <input value={editingBarberSpecialty} onChange={(event) => setEditingBarberSpecialty(event.target.value)} aria-label="Editar especialidad" className="input-base min-w-0" />
+                            <input value={editingBarberPhone} onChange={(event) => setEditingBarberPhone(event.target.value)} aria-label="Editar teléfono" className="input-base min-w-0" />
+                          </div>
+                        ) : (
+                          <div className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-bold text-text-primary">{barber.name}</span>
+                            <span className="block text-xs text-text-secondary">{barber.specialty || 'Barbero Profesional'}{barber.phone ? ` · ${barber.phone}` : ''}</span>
+                          </div>
+                        )}
+                        <div className="flex shrink-0 items-center gap-1">
+                          {editingBarberIndex === index ? (
+                            <>
+                              <button type="button" onClick={() => handleSaveBarber(index)} className="rounded-lg px-2 py-1 text-xs font-bold text-emerald-600">Guardar</button>
+                              <button type="button" onClick={() => setEditingBarberIndex(null)} className="rounded-lg px-2 py-1 text-xs text-text-secondary">Cancelar</button>
+                            </>
+                          ) : (
+                            <button type="button" onClick={() => { setEditingBarberIndex(index); setEditingBarberName(barber.name); setEditingBarberSpecialty(barber.specialty || ''); setEditingBarberPhone(barber.phone || '') }} className="p-2 text-text-secondary hover:text-text-primary" aria-label={`Editar ${barber.name}`}>
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                          )}
+                          <button type="button" onClick={() => setBarbers(current => current.filter((_, itemIndex) => itemIndex !== index))} className="p-2 text-text-secondary hover:text-red-500" aria-label={`Eliminar ${barber.name}`}>
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <motion.div
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -1698,23 +1860,10 @@ export default function RegisterWizardPage() {
                   </motion.button>
 
                   <motion.div className="flex items-center gap-2 w-full sm:w-auto">
-                    {/* Botón: Agregar después */}
                     <motion.button
                       type="button"
                       disabled={loading}
-                      onClick={() => handleCompleteRegistration(true)}
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.98 }}
-                      className="flex-1 sm:flex-initial px-5 py-3.5 rounded-xl border border-border-default font-bold text-xs uppercase tracking-wider transition-all cursor-pointer bg-surface-2 hover:bg-surface-3 text-text-primary"
-                    >
-                      Agregar después
-                    </motion.button>
-
-                    {/* Botón: Finalizar y crear */}
-                    <motion.button
-                      type="button"
-                      disabled={loading}
-                      onClick={() => handleCompleteRegistration(false)}
+                      onClick={() => handleCompleteRegistration()}
                       whileHover={{ scale: 1.02, y: -2 }}
                       whileTap={{ scale: 0.98 }}
                       className="flex-1 sm:flex-initial px-8 py-3.5 rounded-xl font-black text-sm bg-amber-500 hover:bg-amber-400 text-zinc-950 shadow-lg shadow-amber-500/25 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"

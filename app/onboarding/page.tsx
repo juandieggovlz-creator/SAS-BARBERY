@@ -15,6 +15,7 @@ import {
   ArrowLeft,
   Check,
   Plus,
+  Pencil,
   Trash2,
   Copy,
   LogOut,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react'
 import LocationSelector from '@/components/ui/LocationSelector'
 import { DEFAULT_SCHEDULE, DayScheduleItem } from '@/lib/schedule'
+import { barberNameKey, normalizeBarberName, normalizeInitialBarbers, InitialBarberProfile } from '@/lib/initial-barbers'
 
 export default function OnboardingPage() {
   const router = useRouter()
@@ -51,8 +53,12 @@ export default function OnboardingPage() {
   const [address, setAddress] = useState('')
 
   // Barbers
-  const [barbers, setBarbers] = useState<string[]>([])
+  const [barbers, setBarbers] = useState<InitialBarberProfile[]>([])
   const [newBarberName, setNewBarberName] = useState('')
+  const [ownerWorksAsBarber, setOwnerWorksAsBarber] = useState(false)
+  const [ownerBarberName, setOwnerBarberName] = useState('')
+  const [editingBarberIndex, setEditingBarberIndex] = useState<number | null>(null)
+  const [editingBarberName, setEditingBarberName] = useState('')
 
   // Schedules
   const [schedule, setSchedule] = useState<DayScheduleItem[]>(DEFAULT_SCHEDULE)
@@ -67,14 +73,11 @@ export default function OnboardingPage() {
         if (res.ok) {
           const data = await res.json()
           setUserInfo(data)
+          setOwnerBarberName(normalizeBarberName(data.name))
           if (data.businessName) {
             setBusinessName(data.businessName)
           } else if (data.name) {
             setBusinessName(`Barbería ${data.name}`)
-          }
-          // Default first barber could be the owner
-          if (data.name) {
-            setBarbers([data.name])
           }
         }
       } catch (err) {
@@ -88,18 +91,37 @@ export default function OnboardingPage() {
 
   // Barbers management
   const handleAddBarber = () => {
-    const trimmed = newBarberName.trim()
+    const trimmed = normalizeBarberName(newBarberName)
     if (!trimmed) return
-    if (barbers.includes(trimmed)) {
+    const key = barberNameKey(trimmed)
+    if (barbers.some((barber) => barberNameKey(barber.name) === key) ||
+      (ownerWorksAsBarber && barberNameKey(ownerBarberName || userInfo.name) === key)) {
       toast.error('Este barbero ya está en la lista')
       return
     }
-    setBarbers([...barbers, trimmed])
+    setBarbers((current) => [...current, { name: trimmed }])
     setNewBarberName('')
   }
 
   const handleRemoveBarber = (indexToRemove: number) => {
-    setBarbers(barbers.filter((_, idx) => idx !== indexToRemove))
+    setBarbers((current) => current.filter((_, idx) => idx !== indexToRemove))
+    setEditingBarberIndex(null)
+  }
+
+  const handleSaveBarber = (indexToSave: number) => {
+    const name = normalizeBarberName(editingBarberName)
+    if (!name) {
+      toast.error('Escribe un nombre válido para el perfil profesional')
+      return
+    }
+    const key = barberNameKey(name)
+    if (barbers.some((barber, index) => index !== indexToSave && barberNameKey(barber.name) === key) ||
+      (ownerWorksAsBarber && barberNameKey(ownerBarberName || userInfo.name) === key)) {
+      toast.error('Ya existe un perfil con ese nombre')
+      return
+    }
+    setBarbers((current) => current.map((barber, index) => index === indexToSave ? { ...barber, name } : barber))
+    setEditingBarberIndex(null)
   }
 
   // Copy schedule from Monday to all days
@@ -141,6 +163,35 @@ export default function OnboardingPage() {
     }
 
     if (step === 3) {
+      const nextBarbers = [...barbers]
+      if (editingBarberIndex !== null) {
+        const editedName = normalizeBarberName(editingBarberName)
+        const editedKey = barberNameKey(editedName)
+        if (!editedName) {
+          toast.error('Escribe un nombre válido o cancela la edición para continuar')
+          return
+        }
+        if (nextBarbers.some((barber, index) => index !== editingBarberIndex && barberNameKey(barber.name) === editedKey) ||
+          (ownerWorksAsBarber && barberNameKey(ownerBarberName || userInfo.name) === editedKey)) {
+          toast.error('Ya existe un perfil con ese nombre')
+          return
+        }
+        nextBarbers[editingBarberIndex] = { ...nextBarbers[editingBarberIndex], name: editedName }
+      }
+      const pendingName = normalizeBarberName(newBarberName)
+      const pendingKey = barberNameKey(pendingName)
+      const hasDuplicate = pendingName && (
+        nextBarbers.some((barber) => barberNameKey(barber.name) === pendingKey) ||
+        (ownerWorksAsBarber && barberNameKey(ownerBarberName || userInfo.name) === pendingKey)
+      )
+      if (pendingName && !hasDuplicate) {
+        nextBarbers.push({ name: pendingName })
+      } else if (hasDuplicate) {
+        toast.error('Ese nombre ya está agregado. Continúa con la lista actual.')
+      }
+      setBarbers(normalizeInitialBarbers(nextBarbers))
+      setEditingBarberIndex(null)
+      setNewBarberName('')
       setStep(4)
       return
     }
@@ -165,6 +216,8 @@ export default function OnboardingPage() {
           address,
           phone,
           barbers,
+          ownerWorksAsBarber,
+          ownerBarberName: ownerBarberName || userInfo.name,
           schedule,
         }),
       })
@@ -449,11 +502,30 @@ export default function OnboardingPage() {
                     ¿Quiénes atienden en la barbería?
                   </h2>
                   <p className="text-sm text-zinc-400">
-                    Agrega los nombres de tus barberos para organizar turnos y reservas. Podrás invitar más desde el dashboard en cualquier momento.
+                    Agrega perfiles profesionales para organizar turnos. Cada perfil es independiente de una cuenta de acceso, y podrás invitar barberos desde el panel después.
                   </p>
                 </div>
 
                 <div className="space-y-4">
+                  <label className="flex items-start gap-3 rounded-xl border border-zinc-700 bg-zinc-800/50 p-3 text-sm text-zinc-200">
+                    <input
+                      type="checkbox"
+                      checked={ownerWorksAsBarber}
+                      onChange={(event) => {
+                        const checked = event.target.checked
+                        if (checked && barbers.some((barber) => barberNameKey(barber.name) === barberNameKey(ownerBarberName || userInfo.name))) {
+                          toast.error('El propietario ya aparece en la lista de perfiles')
+                          return
+                        }
+                        setOwnerWorksAsBarber(checked)
+                      }}
+                      className="mt-0.5 h-4 w-4 accent-amber-400"
+                    />
+                    <span>
+                      <span className="block font-bold">También trabajo como barbero</span>
+                      <span className="mt-1 block text-xs text-zinc-400">Crea tu perfil profesional en la agenda. No crea una cuenta de acceso adicional.</span>
+                    </span>
+                  </label>
                   <div className="flex gap-2">
                     <input
                       type="text"
@@ -480,35 +552,51 @@ export default function OnboardingPage() {
 
                   {/* Lista de barberos añadidos */}
                   <div className="space-y-2 max-h-48 overflow-y-auto">
-                    {barbers.map((bName, idx) => (
+                    {ownerWorksAsBarber && (
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                        <div>
+                          <input
+                            value={ownerBarberName || userInfo.name}
+                            onChange={(event) => setOwnerBarberName(event.target.value)}
+                            aria-label="Nombre del perfil profesional del propietario"
+                            className="w-full rounded-md border border-amber-500/30 bg-zinc-900/50 px-2 py-1 text-sm font-semibold text-zinc-100"
+                          />
+                          <span className="text-[10px] font-bold text-amber-300">Perfil profesional del propietario</span>
+                        </div>
+                        <button type="button" onClick={() => setOwnerWorksAsBarber(false)} className="p-1.5 text-zinc-400 hover:text-red-400" aria-label="Quitar perfil profesional del propietario">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                    {barbers.map((barber, idx) => (
                       <div
                         key={idx}
-                        className="flex items-center justify-between p-3 rounded-xl bg-zinc-800/80 border border-zinc-700/80"
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-zinc-800/80 border border-zinc-700/80"
                       >
-                        <div className="flex items-center gap-3">
-                          <div className="w-7 h-7 rounded-full bg-amber-500/20 text-amber-300 font-bold text-xs flex items-center justify-center">
-                            {bName.slice(0, 1).toUpperCase()}
-                          </div>
-                          <span className="text-sm font-semibold text-zinc-200">{bName}</span>
-                          {idx === 0 && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-700 text-zinc-300">
-                              Tú
-                            </span>
+                        {editingBarberIndex === idx ? (
+                          <input autoFocus value={editingBarberName} onChange={(event) => setEditingBarberName(event.target.value)} aria-label="Editar nombre del perfil profesional" className="min-w-0 flex-1 rounded-lg border border-zinc-600 bg-zinc-900 px-3 py-2 text-sm text-white" />
+                        ) : (
+                          <span className="min-w-0 flex-1 text-sm font-semibold text-zinc-200">{barber.name}</span>
+                        )}
+                        <div className="flex shrink-0 items-center gap-1">
+                          {editingBarberIndex === idx ? (
+                            <>
+                              <button type="button" onClick={() => handleSaveBarber(idx)} className="rounded-md px-2 py-1 text-xs font-bold text-emerald-300 hover:bg-zinc-700">Guardar</button>
+                              <button type="button" onClick={() => setEditingBarberIndex(null)} className="rounded-md px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-700">Cancelar</button>
+                            </>
+                          ) : (
+                            <button type="button" onClick={() => { setEditingBarberIndex(idx); setEditingBarberName(barber.name) }} className="p-1.5 text-zinc-400 hover:text-white" aria-label={`Editar ${barber.name}`}>
+                              <Pencil className="h-4 w-4" />
+                            </button>
                           )}
+                          <button type="button" onClick={() => handleRemoveBarber(idx)} className="p-1.5 text-zinc-500 hover:text-red-400" title="Eliminar" aria-label={`Eliminar ${barber.name}`}>
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveBarber(idx)}
-                          className="p-1.5 text-zinc-500 hover:text-red-400 transition-colors cursor-pointer"
-                          title="Eliminar"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
                       </div>
                     ))}
 
-                    {barbers.length === 0 && (
+                    {barbers.length === 0 && !ownerWorksAsBarber && (
                       <p className="text-xs text-zinc-500 italic py-2">
                         No has agregado barberos aún. Puedes continuar y agregarlos más tarde.
                       </p>

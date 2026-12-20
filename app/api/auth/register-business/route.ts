@@ -5,6 +5,7 @@ import { getClientIp, rateLimit } from '@/lib/rate-limit'
 import bcrypt from 'bcryptjs'
 import fs from 'fs'
 import { DEFAULT_SCHEDULE } from '@/lib/schedule'
+import { normalizeInitialBarbers } from '@/lib/initial-barbers'
 import { uploadImageFromString } from '@/lib/cloudinary'
 import { notifySentinelBusinessRegistered } from '@/lib/telegram-sentinel'
 import { createEmailVerificationToken } from '@/lib/auth/email-verification'
@@ -41,7 +42,10 @@ export async function POST(request: Request) {
       currency,
       schedule,
       services,
-      firstBarber
+      firstBarber,
+      barbers,
+      ownerWorksAsBarber,
+      ownerBarberName,
     } = body
 
     if (!businessName || !email || !password) {
@@ -50,6 +54,19 @@ export async function POST(request: Request) {
         { status: 400 }
       )
     }
+
+    if (ownerWorksAsBarber === true && !fullName?.trim()) {
+      return NextResponse.json({ error: 'El nombre del propietario es necesario para crear su perfil profesional.' }, { status: 400 })
+    }
+
+    const ownerBarber = ownerWorksAsBarber === true
+      ? [{ name: ownerBarberName?.trim() || fullName.trim(), specialty: 'Barbero Profesional', phone: phone?.trim() || null }]
+      : []
+    const requestedBarbers = normalizeInitialBarbers([
+      ...(Array.isArray(barbers) ? barbers : []),
+      ...(firstBarber ? [firstBarber] : []),
+    ])
+    const initialBarbers = normalizeInitialBarbers([...ownerBarber, ...requestedBarbers])
 
     if (password.length < 6) {
       return NextResponse.json(
@@ -243,35 +260,32 @@ export async function POST(request: Request) {
         }
       }
 
-      // 5. Create First Barber (if provided)
-      if (firstBarber && firstBarber.name && firstBarber.name.trim()) {
+      // These are professional profiles only. The owner remains an OWNER account.
+      const scheduleList = Array.isArray(schedule) && schedule.length > 0 ? schedule : DEFAULT_SCHEDULE
+      for (const profile of initialBarbers) {
         const barber = await tx.barber.create({
           data: {
-            name: firstBarber.name.trim(),
-            phone: firstBarber.phone?.trim() || null,
-            specialty: firstBarber.specialty?.trim() || 'Barbero Profesional',
+            name: profile.name,
+            phone: profile.phone || null,
+            specialty: profile.specialty || 'Barbero Profesional',
             businessId: newBusiness.id,
             status: 'ACTIVE'
           }
         })
 
-        // Create weekly schedule for barber
-        const scheduleList = Array.isArray(schedule) && schedule.length > 0 ? schedule : DEFAULT_SCHEDULE
-        for (const item of scheduleList) {
-          await tx.barberSchedule.create({
-            data: {
+        await tx.barberSchedule.createMany({
+          data: scheduleList.map((item) => ({
               barberId: barber.id,
               dayOfWeek: item.dayIndex,
               startTime: item.openTime || '08:00',
               endTime: item.closeTime || '20:00',
               isWorking: item.isOpen !== false
-            }
-          })
-        }
+          })),
+        })
       }
 
       return { business: newBusiness, user: newUser, company: newCompany }
-    })
+    }, { timeout: 15000 })
 
     // Establish JWT session cookie
     await createSession(user.id, 'OWNER', null, business.id, null, null, false, company.id)
