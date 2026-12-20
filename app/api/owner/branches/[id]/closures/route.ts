@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 import { recordAuditLog } from '@/lib/audit'
 import { parseSchedule } from '@/lib/schedule'
 
@@ -79,6 +80,10 @@ export async function POST(
     const session = await getSession('OWNER')
     if (!session) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+    }
+    if (session.businessId) {
+      const blocked = await businessWriteBlockResponse(session.businessId)
+      if (blocked) return blocked
     }
 
     const { id: branchId } = await context.params

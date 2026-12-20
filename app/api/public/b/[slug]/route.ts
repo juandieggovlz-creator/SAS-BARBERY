@@ -103,12 +103,6 @@ export async function GET(
       })
     }
 
-    const depositConfig = parseBusinessDepositConfig(business)
-    const advancePaymentConfig = {
-      enabled: depositConfig.depositEnabled,
-      ...depositConfig.paymentMethods,
-    }
-
     // Aislar la evaluación de suscripción y preparación operativa para que ningún fallo diagnóstico
     // pueda derribar ni convertir en error la página pública de la barbería.
     const [effectiveSub, readiness] = await Promise.all([
@@ -116,7 +110,7 @@ export async function GET(
         console.warn('[Public Business API] Fallback en getEffectiveSubscription:', subErr)
         return {
           tier: business.status === 'TRIAL' ? 'TRIAL' : 'ACTIVE',
-          permissions: { canUseWhatsApp: false, canUsePublicBooking: ['ACTIVE', 'TRIAL'].includes(business.status) },
+          permissions: { canUseWhatsApp: false, canUsePublicBooking: ['ACTIVE', 'TRIAL'].includes(business.status), canUseDeposits: false },
           isSandbox: false,
           isSuspended: ['SUSPENDED', 'CANCELLED'].includes(business.status),
           statusLabel: business.status,
@@ -136,14 +130,16 @@ export async function GET(
       }),
     ])
 
+    const depositConfig = parseBusinessDepositConfig(business)
+    const depositsAvailable = Boolean(effectiveSub.permissions.canUseDeposits)
+    const advancePaymentConfig = {
+      enabled: depositsAvailable && depositConfig.depositEnabled,
+      ...(depositsAvailable ? depositConfig.paymentMethods : {}),
+    }
+
     const { whatsAppIntegration, ...publicBusiness } = business
-    const canOfferWhatsApp = process.env.WHATSAPP_AUTOMATION_ENABLED === 'true' && Boolean(
-      effectiveSub.permissions.canUseWhatsApp &&
-      whatsAppIntegration?.isEnabled &&
-      whatsAppIntegration.connectionStatus === 'CONNECTED' &&
-      whatsAppIntegration.provider === 'META' &&
-      whatsAppIntegration.notifyOnConfirmation
-    )
+    void whatsAppIntegration
+    const canOfferWhatsApp = false
     return NextResponse.json(
       {
         ...publicBusiness,
@@ -161,7 +157,7 @@ export async function GET(
           clientMessage: readiness.clientMessage,
           nextAvailableDate: readiness.nextAvailableDate,
         },
-        depositInstructions: depositConfig.cleanInstructions,
+        depositInstructions: depositsAvailable ? depositConfig.cleanInstructions : null,
         advancePaymentConfig,
         page: business.page
           ? {

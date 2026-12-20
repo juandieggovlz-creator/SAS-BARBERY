@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 
 // GET /api/finances/cash-close — Historial de cierres del negocio
 export async function GET(request: Request) {
@@ -39,6 +40,8 @@ export async function POST(request: Request) {
   if (!session || !session.businessId || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const blocked = await businessWriteBlockResponse(session.businessId)
+  if (blocked) return blocked
 
   const businessId = session.businessId
 

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 
 const ALLOWED_NOTE_ROLES = ['OWNER', 'BRANCH_ADMIN', 'SUPER_ADMIN', 'ROOT_PLATFORM_OWNER']
 
@@ -30,6 +31,8 @@ export async function POST(request: Request) {
   if (!session || !session.businessId) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const blocked = await businessWriteBlockResponse(session.businessId)
+  if (blocked) return blocked
 
   if (!ALLOWED_NOTE_ROLES.includes(session.role)) {
     return NextResponse.json(
@@ -86,6 +89,8 @@ export async function PATCH(request: Request) {
   if (!session || !session.businessId) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const blocked = await businessWriteBlockResponse(session.businessId)
+  if (blocked) return blocked
 
   if (!ALLOWED_NOTE_ROLES.includes(session.role)) {
     return NextResponse.json(

@@ -19,8 +19,11 @@ export async function GET(request: Request) {
     const authHeader = request.headers.get('authorization')
     const cronSecret = process.env.CRON_SECRET
 
-    // Permitir validación en producción con CRON_SECRET, o ejecución si no está definido en local
-    if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+    // Fail closed everywhere. A missing secret must never expose this state-changing endpoint.
+    if (!cronSecret) {
+      return NextResponse.json({ error: 'CRON_SECRET no está configurado en el servidor' }, { status: 500 })
+    }
+    if (authHeader !== `Bearer ${cronSecret}`) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
     }
 

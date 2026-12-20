@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { getEffectiveSubscription } from '@/lib/commercial-permissions'
 import { createZonedDate, getZonedDateParts, resolveBusinessTimeZone } from '@/lib/timezone'
 
 function getTodayRangeForTimeZone(timeZone: string) {
@@ -60,6 +61,9 @@ export async function GET() {
     if (!barber) {
       return NextResponse.json({ error: 'Barbero no encontrado' }, { status: 404 })
     }
+    const canUseCommissions = session.businessId
+      ? (await getEffectiveSubscription(session.businessId)).permissions.canUseCommissions
+      : false
 
     const businessTz = resolveBusinessTimeZone(barber.business?.timezone)
     const { todayStart, todayEnd, localDateStr } = getTodayRangeForTimeZone(businessTz)
@@ -241,7 +245,7 @@ export async function GET() {
         serviceName: a.service?.name ?? 'Servicio',
         serviceId: a.service?.id ?? '',
         price,
-        barberCommission,
+        ...(canUseCommissions ? { barberCommission } : {}),
         duration: a.service?.duration ?? 30,
         status: a.status,
         payment: a.payment ? {
@@ -264,7 +268,7 @@ export async function GET() {
         specialty: barber.specialty ?? 'Barbero Profesional',
         avatar: barber.avatar ?? null,
         status: barber.status,
-        commissionRate: barber.commission ?? 0,
+        ...(canUseCommissions ? { commissionRate: barber.commission ?? 0 } : {}),
         phone: barber.phone ?? '',
         email: barber.user?.email ?? '',
         businessName: barber.business?.name ?? 'BarberOS'
@@ -293,9 +297,7 @@ export async function GET() {
         cancelled,
         noShow,
         clientsAttendedToday: completed,
-        commissionEstimatedToday,
-        commissionEarnedToday,
-        commissionPaidToday,
+        ...(canUseCommissions ? { commissionEstimatedToday, commissionEarnedToday, commissionPaidToday } : {}),
         revenueRealToday
       },
       nextAppt: nextUpcomingAppt ? {
@@ -312,7 +314,7 @@ export async function GET() {
         clientId: nextUpcomingAppt.client?.id ?? '',
         serviceName: nextUpcomingAppt.service?.name ?? 'Servicio',
         price: Number(nextUpcomingAppt.service?.price ?? 0),
-        barberCommission: Number(nextUpcomingAppt.service?.price ?? 0) * commissionRate,
+        ...(canUseCommissions ? { barberCommission: Number(nextUpcomingAppt.service?.price ?? 0) * commissionRate } : {}),
         duration: nextUpcomingAppt.service?.duration ?? 30,
         status: nextUpcomingAppt.status,
         notes: nextUpcomingAppt.notes
@@ -323,8 +325,7 @@ export async function GET() {
         monthName,
         completedCount: monthCompletedCount,
         uniqueClients: monthUniqueClients,
-        commissionGenerated: monthCommissionGenerated,
-        commissionPaid: monthCommissionPaid,
+        ...(canUseCommissions ? { commissionGenerated: monthCommissionGenerated, commissionPaid: monthCommissionPaid } : {}),
         revenueReal: monthRevenueReal
       },
       notifications

@@ -4,6 +4,7 @@ import { randomUUID } from 'crypto'
 import { getSession } from '@/lib/auth'
 import { sendBarberInviteEmail } from '@/lib/email'
 import { getBarberInviteUrl } from '@/lib/url'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 
 /**
  * PUT: Reenviar invitación / Reiniciar acceso del barbero
@@ -12,6 +13,10 @@ export async function PUT(request: Request) {
   const session = await getSession()
   if (!session || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+  }
+  if (session.businessId) {
+    const blocked = await businessWriteBlockResponse(session.businessId)
+    if (blocked) return blocked
   }
 
   try {

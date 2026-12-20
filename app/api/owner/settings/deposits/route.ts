@@ -8,7 +8,7 @@ import {
 } from '@/lib/booking/deposit-config'
 import { resolveAppointmentFinancials } from '@/lib/booking/booking-metadata'
 import { expireStaleHoldsForBusiness } from '@/lib/sync/availability-engine'
-import { canUseDeposits } from '@/lib/commercial-permissions'
+import { businessWriteBlockResponse, canUseDeposits } from '@/lib/commercial-permissions'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,6 +32,8 @@ export async function GET() {
         { status: 400 }
       )
     }
+
+    const depositsAvailable = await canUseDeposits(session.businessId)
 
     await expireStaleHoldsForBusiness(session.businessId)
 
@@ -110,7 +112,7 @@ export async function GET() {
       )
 
     return NextResponse.json({
-      depositEnabled: parsedConfig.depositEnabled,
+      depositEnabled: depositsAvailable && parsedConfig.depositEnabled,
       depositType: parsedConfig.depositType,
       depositPercentage: parsedConfig.depositPercentage,
       depositFixedAmount: parsedConfig.depositFixedAmount,
@@ -141,6 +143,8 @@ export async function PATCH(request: NextRequest) {
         { status: 400 }
       )
     }
+    const blocked = await businessWriteBlockResponse(session.businessId)
+    if (blocked) return blocked
 
     const body = await request.json()
     const {

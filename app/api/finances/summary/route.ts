@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { resolveAppointmentFinancials } from '@/lib/booking/booking-metadata'
 import { createZonedDate, getZonedDateParts, resolveBusinessTimeZone } from '@/lib/timezone'
+import { getEffectiveSubscription } from '@/lib/commercial-permissions'
 
 const ALLOWED_ROLES = ['OWNER', 'BRANCH_ADMIN', 'SUPER_ADMIN', 'ROOT_PLATFORM_OWNER']
 
@@ -66,6 +67,7 @@ export async function GET(request: Request) {
   ) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const canUseCommissions = (await getEffectiveSubscription(session.businessId)).permissions.canUseCommissions
 
   const { searchParams } = new URL(request.url)
   const businessId = session.businessId
@@ -257,7 +259,7 @@ export async function GET(request: Request) {
 
     const nonCommissionExpenses = Math.max(0, totalExpenses - commissionExpenses)
     // Utilidad Estimada = Ingresos Cobrados - Gastos Generales - Comisiones del Equipo
-    const netProfit = totalRevenue - nonCommissionExpenses - totalCommissions
+    const netProfit = canUseCommissions ? totalRevenue - nonCommissionExpenses - totalCommissions : totalRevenue - totalExpenses
     const availableToday = todayRevenue - todayExpenses
 
     // Mapear pendientes calculando exactamente el SALDO RESTANTE si ya hubo anticipo (`PARTIAL`)
@@ -410,8 +412,7 @@ export async function GET(request: Request) {
       servicesCount: b.servicesCount,
       clientsCount: b.clientIds.size,
       revenue: b.revenue,
-      commission: b.commission,
-      commissionRate: b.commissionRate,
+      ...(canUseCommissions ? { commission: b.commission, commissionRate: b.commissionRate } : {}),
       avgTicket: b.servicesCount > 0 ? b.revenue / b.servicesCount : 0,
     }))
 
@@ -420,7 +421,7 @@ export async function GET(request: Request) {
         totalRevenue,
         totalExpenses,
         grossMargin,
-        totalCommissions,
+        totalCommissions: canUseCommissions ? totalCommissions : null,
         netProfit,
         totalPending,
         availableToday,

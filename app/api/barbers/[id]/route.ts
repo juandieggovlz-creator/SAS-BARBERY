@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { businessWriteBlockResponse, getEffectiveSubscription } from '@/lib/commercial-permissions'
 
 export async function PATCH(
   request: Request,
@@ -9,6 +10,10 @@ export async function PATCH(
   const session = await getSession()
   if (!session || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+  }
+  if (session.businessId) {
+    const blocked = await businessWriteBlockResponse(session.businessId)
+    if (blocked) return blocked
   }
 
   try {
@@ -22,6 +27,9 @@ export async function PATCH(
     }
 
     const updateData: { name?: string; commission?: number; phone?: string; specialty?: string; avatar?: string | null; status?: 'PENDING' | 'ACTIVE' | 'INACTIVE' } = {}
+    if (body.commission !== undefined && session.businessId && !(await getEffectiveSubscription(session.businessId)).permissions.canUseCommissions) {
+      return NextResponse.json({ error: 'La gestión de comisiones no está incluida en el plan actual.', code: 'PLAN_UPGRADE_REQUIRED' }, { status: 403 })
+    }
     if (body.name !== undefined) updateData.name = body.name
     if (body.commission !== undefined) updateData.commission = Number(body.commission)
     if (body.phone !== undefined) updateData.phone = body.phone
@@ -46,6 +54,10 @@ export async function DELETE(
   const session = await getSession()
   if (!session || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+  }
+  if (session.businessId) {
+    const blocked = await businessWriteBlockResponse(session.businessId)
+    if (blocked) return blocked
   }
 
   try {

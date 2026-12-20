@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { getEffectiveSubscription } from '@/lib/commercial-permissions'
 
 // Get today range in Bogota timezone
 function getTodayRange() {
@@ -64,6 +65,10 @@ export async function GET(request: Request) {
   const session = await getSession('BARBER')
   if (!session || session.role !== 'BARBER' || !session.barberId) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+  }
+
+  if (!session.businessId || !(await getEffectiveSubscription(session.businessId)).permissions.canUseCommissions) {
+    return NextResponse.json({ error: 'Las comisiones no están incluidas en el plan actual.', code: 'PLAN_UPGRADE_REQUIRED' }, { status: 403 })
   }
 
   try {

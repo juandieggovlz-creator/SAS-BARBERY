@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { randomUUID } from 'crypto'
 import { getSession } from '@/lib/auth'
 import { getBarberInviteUrl } from '@/lib/url'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 
 export async function POST(
   request: Request,
@@ -11,6 +12,10 @@ export async function POST(
   const session = await getSession()
   if (!session || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+  }
+  if (session.businessId) {
+    const blocked = await businessWriteBlockResponse(session.businessId)
+    if (blocked) return blocked
   }
 
   try {

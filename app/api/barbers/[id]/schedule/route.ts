@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { getSession } from '@/lib/auth'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -16,7 +18,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const session = await getSession()
+    if (!session?.businessId || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+    const blocked = await businessWriteBlockResponse(session.businessId)
+    if (blocked) return blocked
     const { id } = await params
+    const barber = await prisma.barber.findUnique({ where: { id }, select: { businessId: true } })
+    if (!barber || barber.businessId !== session.businessId) return NextResponse.json({ error: 'Barbero no encontrado' }, { status: 404 })
     const { schedules } = await request.json()
 
     // Clear existing schedules for this barber and recreate

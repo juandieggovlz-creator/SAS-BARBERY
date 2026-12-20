@@ -15,7 +15,7 @@
  */
 
 import { prisma } from '@/lib/prisma'
-import { checkEntitlement, FeatureKey } from '@/lib/entitlements'
+import { NextResponse } from 'next/server'
 import { evaluateSubscriptionLifecycle, GRACE_PERIOD_DAYS } from '@/lib/billing-dates'
 
 export type CommercialTier = 'SANDBOX' | 'BASIC' | 'PRO' | 'PREMIUM' | 'TRIAL' | 'SUSPENDED'
@@ -196,20 +196,17 @@ export async function getEffectiveSubscription(businessId: string): Promise<Effe
 
     const isPremium = tier === 'PREMIUM'
     const isPro = tier === 'PRO' || isPremium
-    const canMultiBranch = isPremium || Boolean(targetPlan?.allowsMultiBranch) || hasBranchException
+    const canMultiBranch = Boolean(targetPlan?.allowsMultiBranch) || (isPremium && (targetPlan?.includedBranches || 1) > 1) || hasBranchException
 
     // Manejo limpio de límites ilimitados (representados formalmente con null)
-    const isUnlimitedBarbers = business.maxBarbers === null
-    const effectiveMaxBarbers = isUnlimitedBarbers ? null : (targetPlan?.maxBarbers ?? business.maxBarbers ?? 3)
-    const effectiveMaxClients = business.maxClients === null ? null : (targetPlan?.maxClients ?? business.maxClients ?? 500)
-    const effectiveMaxAppointments = business.maxAppointments === null ? null : (targetPlan?.maxAppointments ?? business.maxAppointments ?? 1000)
+    const effectiveMaxBarbers = targetPlan?.maxBarbers ?? business.maxBarbers ?? 3
+    const effectiveMaxClients = targetPlan?.maxClients ?? business.maxClients ?? 500
+    const effectiveMaxAppointments = targetPlan?.maxAppointments ?? business.maxAppointments ?? 1000
     const effectiveMaxBranches = hasBranchException
-      ? Math.max(business.company?.maxBranches || 1, branchExceptionMax)
-      : isUnlimitedBarbers || business.company?.maxBranches === null
-        ? null
-        : canMultiBranch
-          ? Math.max(business.company?.maxBranches || 1, targetPlan?.includedBranches || 1)
-          : 1
+      ? branchExceptionMax
+      : canMultiBranch
+        ? (targetPlan?.includedBranches || 1)
+        : 1
 
     return {
       businessId: business.id,
@@ -240,7 +237,7 @@ export async function getEffectiveSubscription(businessId: string): Promise<Effe
       permissions: {
         canUsePublicBooking: moduleToggles.webpage,
         canUseWebEditor: moduleToggles.webpage,
-        canUseWhatsApp: isPro,
+        canUseWhatsApp: false,
         canUseCommissions: isPro && moduleToggles.finances,
         canUseAdvancedReports: isPro && moduleToggles.reports,
         canUseDeposits: isPro && moduleToggles.finances,
@@ -265,15 +262,15 @@ export async function getEffectiveSubscription(businessId: string): Promise<Effe
 
     const isPremium = tier === 'PREMIUM'
     const isPro = tier === 'PRO' || isPremium
-    const canMultiBranch = isPremium || Boolean(targetPlan.allowsMultiBranch) || hasBranchException
+    const canMultiBranch = Boolean(targetPlan.allowsMultiBranch) || (isPremium && targetPlan.includedBranches > 1) || hasBranchException
 
-    const effectiveMaxBarbers = business.maxBarbers ?? targetPlan.maxBarbers
-    const effectiveMaxClients = business.maxClients ?? targetPlan.maxClients
-    const effectiveMaxAppointments = business.maxAppointments ?? targetPlan.maxAppointments
+    const effectiveMaxBarbers = targetPlan.maxBarbers
+    const effectiveMaxClients = targetPlan.maxClients
+    const effectiveMaxAppointments = targetPlan.maxAppointments
     const effectiveMaxBranches = hasBranchException
-      ? Math.max(business.company?.maxBranches || 1, branchExceptionMax)
+      ? branchExceptionMax
       : canMultiBranch
-        ? Math.max(business.company?.maxBranches || 1, targetPlan.includedBranches || 1)
+        ? (targetPlan.includedBranches || 1)
         : 1
 
     return {
@@ -301,7 +298,7 @@ export async function getEffectiveSubscription(businessId: string): Promise<Effe
       permissions: {
         canUsePublicBooking: moduleToggles.webpage,
         canUseWebEditor: moduleToggles.webpage,
-        canUseWhatsApp: isPro,
+        canUseWhatsApp: false,
         canUseCommissions: isPro && moduleToggles.finances,
         canUseAdvancedReports: isPro && moduleToggles.reports,
         canUseDeposits: isPro && moduleToggles.finances,
@@ -320,11 +317,8 @@ export async function getEffectiveSubscription(businessId: string): Promise<Effe
   // 5. Período de prueba gratuito activo (30 días)
   if (lifecycle.isTrial && lifecycle.expiresAt) {
     const end = lifecycle.expiresAt
-    const trialMaxBranches = hasBranchException
-      ? Math.max(business.company?.maxBranches || 2, branchExceptionMax)
-      : Math.max(business.company?.maxBranches || 2, 2)
-    const isUnlimitedBarbers = business.maxBarbers === null
-    const trialMaxBarbers = isUnlimitedBarbers ? null : (targetPlan?.maxBarbers ?? 30)
+    const trialMaxBranches = hasBranchException ? branchExceptionMax : (targetPlan?.includedBranches || 2)
+    const trialMaxBarbers = targetPlan?.maxBarbers ?? 30
 
     return {
       businessId: business.id,
@@ -350,18 +344,18 @@ export async function getEffectiveSubscription(businessId: string): Promise<Effe
       permissions: {
         canUsePublicBooking: moduleToggles.webpage,
         canUseWebEditor: moduleToggles.webpage,
-        canUseWhatsApp: true,
+        canUseWhatsApp: false,
         canUseCommissions: moduleToggles.finances,
         canUseAdvancedReports: moduleToggles.reports,
         canUseDeposits: moduleToggles.finances,
-        canUseMultiBranch: true
+        canUseMultiBranch: trialMaxBranches > 1
       },
       moduleToggles,
       limits: {
         maxBarbers: trialMaxBarbers as any,
         maxBranches: trialMaxBranches,
-        maxClients: business.maxClients || 15000,
-        maxAppointments: business.maxAppointments || 30000
+        maxClients: targetPlan?.maxClients ?? 15000,
+        maxAppointments: targetPlan?.maxAppointments ?? 30000
       }
     }
   }
@@ -445,6 +439,10 @@ export async function canAddBarber(businessId: string): Promise<{ allowed: boole
     return { allowed: false, currentCount, maxAllowed: 0, reason: 'Cuenta suspendida' }
   }
 
+  if (sub.isSandbox) {
+    return { allowed: false, currentCount, maxAllowed: 1, reason: 'El modo Sandbox está en consulta. Renueva para agregar barberos.' }
+  }
+
   const maxAllowed = sub.limits.maxBarbers
 
   if (maxAllowed !== null && maxAllowed !== undefined && maxAllowed !== -1 && currentCount >= maxAllowed) {
@@ -479,6 +477,10 @@ export async function canAddBranch(businessId: string): Promise<{ allowed: boole
 
   if (sub.isSuspended) {
     return { allowed: false, currentCount, maxAllowed: 0, reason: 'La cuenta se encuentra suspendida.' }
+  }
+
+  if (sub.isSandbox) {
+    return { allowed: false, currentCount, maxAllowed: 1, reason: 'El modo Sandbox está en consulta. Renueva para crear sedes.' }
   }
 
   if (!sub.permissions.canUseMultiBranch) {
@@ -526,4 +528,50 @@ export async function canUseDeposits(businessId: string): Promise<boolean> {
 export async function canUseAdvancedReports(businessId: string): Promise<boolean> {
   const sub = await getEffectiveSubscription(businessId)
   return sub.permissions.canUseAdvancedReports
+}
+
+/** Rechaza escrituras comerciales cuando el negocio está en consulta o suspendido. */
+export async function getBusinessWriteBlock(businessId: string): Promise<{ code: string; message: string } | null> {
+  const sub = await getEffectiveSubscription(businessId)
+  if (sub.isSuspended) return { code: 'SUBSCRIPTION_SUSPENDED', message: 'La cuenta está suspendida.' }
+  if (sub.isSandbox) return { code: 'SANDBOX_READ_ONLY', message: 'El modo Sandbox permite consultar la información y solicitar la renovación del plan.' }
+  return null
+}
+
+export async function businessWriteBlockResponse(businessId: string): Promise<NextResponse | null> {
+  const block = await getBusinessWriteBlock(businessId)
+  return block
+    ? NextResponse.json({ error: block.message, code: block.code, renewalAvailable: block.code === 'SANDBOX_READ_ONLY' }, { status: 403 })
+    : null
+}
+
+function getBogotaMonthBounds(date: Date): { start: Date; end: Date } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota', year: 'numeric', month: '2-digit'
+  }).formatToParts(date)
+  const year = Number(parts.find((part) => part.type === 'year')?.value)
+  const month = Number(parts.find((part) => part.type === 'month')?.value)
+  return {
+    start: new Date(Date.UTC(year, month - 1, 1, 5)),
+    end: new Date(Date.UTC(year, month, 1, 5)),
+  }
+}
+
+export async function canAddClient(businessId: string): Promise<{ allowed: boolean; currentCount: number; maxAllowed: number; reason?: string }> {
+  const sub = await getEffectiveSubscription(businessId)
+  const currentCount = await prisma.client.count({ where: { businessId } })
+  const maxAllowed = sub.limits.maxClients
+  if (sub.isSandbox || sub.isSuspended) return { allowed: false, currentCount, maxAllowed, reason: sub.isSandbox ? 'El modo Sandbox está en consulta. Renueva para registrar nuevos clientes.' : 'Cuenta suspendida.' }
+  if (maxAllowed !== null && maxAllowed >= 0 && currentCount >= maxAllowed) return { allowed: false, currentCount, maxAllowed, reason: `Has alcanzado el límite de ${maxAllowed} clientes de tu plan.` }
+  return { allowed: true, currentCount, maxAllowed: maxAllowed ?? -1 }
+}
+
+export async function canAddAppointment(businessId: string, date: Date): Promise<{ allowed: boolean; currentCount: number; maxAllowed: number; reason?: string }> {
+  const sub = await getEffectiveSubscription(businessId)
+  const { start, end } = getBogotaMonthBounds(date)
+  const currentCount = await prisma.appointment.count({ where: { businessId, date: { gte: start, lt: end } } })
+  const maxAllowed = sub.limits.maxAppointments
+  if (sub.isSandbox || sub.isSuspended) return { allowed: false, currentCount, maxAllowed, reason: sub.isSandbox ? 'El modo Sandbox está en consulta. Renueva para crear nuevas citas.' : 'Cuenta suspendida.' }
+  if (maxAllowed !== null && maxAllowed >= 0 && currentCount >= maxAllowed) return { allowed: false, currentCount, maxAllowed, reason: `Has alcanzado el límite de ${maxAllowed} citas mensuales de tu plan.` }
+  return { allowed: true, currentCount, maxAllowed: maxAllowed ?? -1 }
 }

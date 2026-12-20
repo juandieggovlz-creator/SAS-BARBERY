@@ -5,6 +5,7 @@ import { getSession } from '@/lib/auth'
 import { getCanonicalAppUrl } from '@/lib/url'
 import { sendBranchAdminInviteEmail } from '@/lib/email'
 import { recordAuditLog } from '@/lib/audit'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 
 interface RouteContext {
   params: Promise<{ id: string }>
@@ -182,6 +183,10 @@ export async function DELETE(request: Request, context: RouteContext) {
     if (!session || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
     }
+    if (session.businessId) {
+      const blocked = await businessWriteBlockResponse(session.businessId)
+      if (blocked) return blocked
+    }
 
     const { id: branchId } = await context.params
 
@@ -284,6 +289,10 @@ export async function POST(request: Request, context: RouteContext) {
     const session = await getSession('OWNER')
     if (!session || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+    }
+    if (session.businessId) {
+      const blocked = await businessWriteBlockResponse(session.businessId)
+      if (blocked) return blocked
     }
 
     const { id: branchId } = await context.params

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { getEffectiveSubscription } from '@/lib/commercial-permissions'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,6 +16,9 @@ export async function GET(request: Request) {
     const allowedRoles = ['OWNER', 'BRANCH_ADMIN', 'SUPER_ADMIN', 'ROOT_PLATFORM_OWNER']
     if (!session || !allowedRoles.includes(session.role)) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+    }
+    if (!session.businessId || !(await getEffectiveSubscription(session.businessId)).permissions.canUseAdvancedReports) {
+      return NextResponse.json({ error: 'Los reportes avanzados no están incluidos en el plan actual.', code: 'PLAN_UPGRADE_REQUIRED' }, { status: 403 })
     }
 
     const { searchParams } = new URL(request.url)

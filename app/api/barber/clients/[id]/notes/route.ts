@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 
 export async function POST(
   request: Request,
@@ -10,6 +11,8 @@ export async function POST(
   if (!session || !session.barberId || !session.businessId) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const blocked = await businessWriteBlockResponse(session.businessId)
+  if (blocked) return blocked
 
   try {
     const { id: clientId } = await params
@@ -77,6 +80,8 @@ export async function DELETE(
   if (!session || !session.barberId || !session.businessId) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const blocked = await businessWriteBlockResponse(session.businessId)
+  if (blocked) return blocked
 
   try {
     const { id: clientId } = await params

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { getEffectiveSubscription } from '@/lib/commercial-permissions'
 
 // Get start and end of a month in Bogota timezone
 function getMonthRangeBogota(offsetMonths = 0) {
@@ -30,6 +31,9 @@ export async function GET(request: Request) {
   const session = await getSession('BARBER')
   if (!session || session.role !== 'BARBER' || !session.barberId) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+  }
+  if (!session.businessId || !(await getEffectiveSubscription(session.businessId)).permissions.canUseAdvancedReports) {
+    return NextResponse.json({ error: 'El rendimiento avanzado no está incluido en el plan actual.', code: 'PLAN_UPGRADE_REQUIRED' }, { status: 403 })
   }
 
   try {

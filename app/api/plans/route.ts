@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { listedPlanFeatures } from '@/lib/listed-plan-features'
+import { publicPlanFeatures } from '@/lib/listed-plan-features'
 import { prisma } from '@/lib/prisma'
 
 export const dynamic = 'force-dynamic'
@@ -18,6 +18,8 @@ export async function GET() {
         maxBarbers: true,
         maxClients: true,
         maxAppointments: true,
+        allowsMultiBranch: true,
+        includedBranches: true,
         features: true,
         isPopular: true,
         isActive: true,
@@ -27,7 +29,7 @@ export async function GET() {
     const formattedPlans = plans.map((p) => ({
       ...p,
       price: Number(p.price),
-      features: listedPlanFeatures(p.features)
+      features: publicPlanFeatures(p)
     }))
 
     return NextResponse.json({

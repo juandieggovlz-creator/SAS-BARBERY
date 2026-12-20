@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 import { ensurePaymentForAppointment } from '@/lib/payments'
 import { WhatsAppService } from '@/lib/whatsapp/whatsapp-service'
 import { sendAccountSecurityAlertEmail } from '@/lib/email'
@@ -107,6 +108,8 @@ export async function PATCH(
   if (!session || !session.businessId) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const blocked = await businessWriteBlockResponse(session.businessId)
+  if (blocked) return blocked
 
   try {
     const { id } = await params
@@ -411,6 +414,8 @@ export async function DELETE(
     if (!session || !session.businessId) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
     }
+    const blocked = await businessWriteBlockResponse(session.businessId)
+    if (blocked) return blocked
 
     const apptToDelete = await prisma.appointment.findUnique({
       where: { id },

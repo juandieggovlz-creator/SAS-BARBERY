@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { resolveAppointmentFinancials, parseAppointmentNotesAndMeta } from '@/lib/booking/booking-metadata'
+import { getEffectiveSubscription } from '@/lib/commercial-permissions'
 
 export const dynamic = 'force-dynamic'
 
@@ -63,6 +64,9 @@ export async function GET(request: Request) {
   if (!session || !session.businessId || !allowedRoles.includes(session.role)) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const subscription = await getEffectiveSubscription(session.businessId)
+  const canUseCommissions = subscription.permissions.canUseCommissions
+  const canUseAdvancedReports = subscription.permissions.canUseAdvancedReports
 
   const { searchParams } = new URL(request.url)
 
@@ -478,6 +482,9 @@ export async function GET(request: Request) {
     }
     const uniqueClientsCount = uniqueClientsMap.size
 
+    const visibleBarberStats = barberStats.map(({ commissionRate, commission, shopShare, ...stats }) =>
+      canUseCommissions ? { ...stats, commissionRate, commission, shopShare } : stats
+    )
     const newClients = await prisma.client.findMany({
       where: {
         businessId: { in: targetBusinessIds },
@@ -583,6 +590,9 @@ export async function GET(request: Request) {
         clients: bClientKeys.size,
       }
     })
+    const visibleBranchStats = branchStats.map(({ commissions, ...stats }) =>
+      canUseCommissions ? { ...stats, commissions } : stats
+    )
 
     return NextResponse.json({
       range: {
@@ -604,20 +614,20 @@ export async function GET(request: Request) {
       summary: {
         totalRevenue,
         totalExpenses,
-        totalCommissions,
-        netProfit,
+        totalCommissions: canUseCommissions ? totalCommissions : null,
+        netProfit: canUseCommissions ? netProfit : grossMargin,
         grossMargin,
         totalAppointments: appointments.length,
         completedAppointments: completedApptsCount,
         uniqueClients: uniqueClientsCount,
         avgTicket: completedApptsCount > 0 ? Math.round(totalRevenue / completedApptsCount) : 0,
       },
-      dailyMetrics,
-      barberStats,
-      serviceStats,
-      hourlyDistribution,
-      dayOfWeekDistribution,
-      cancellationStats: {
+      dailyMetrics: canUseAdvancedReports ? dailyMetrics : dailyMetrics.map(({ date, dayLabel, appointmentsCount, completedCount }) => ({ date, dayLabel, appointmentsCount, completedCount })),
+      barberStats: visibleBarberStats,
+      serviceStats: canUseAdvancedReports ? serviceStats : serviceStats.map(({ id, name, category, count }) => ({ id, name, category, count })),
+      hourlyDistribution: canUseAdvancedReports ? hourlyDistribution : [],
+      dayOfWeekDistribution: canUseAdvancedReports ? dayOfWeekDistribution : [],
+      cancellationStats: canUseAdvancedReports ? {
         total: totalApptsCount,
         completed: completedApptsCount,
         cancelled: cancelledCount,
@@ -627,15 +637,15 @@ export async function GET(request: Request) {
         retainedDeposits,
         refundedDeposits,
         netEstimatedLoss,
-      },
-      clientAnalytics: {
+      } : null,
+      clientAnalytics: canUseAdvancedReports ? {
         totalUnique: uniqueClientsCount,
         newClients: newClientsCount,
         recurringClients: recurringClientsCount,
         retentionRate,
-      },
-      byMethod,
-      branchStats: companyBranches.length > 1 ? branchStats : [],
+      } : null,
+      byMethod: canUseAdvancedReports ? byMethod : null,
+      branchStats: subscription.permissions.canUseMultiBranch && companyBranches.length > 1 ? visibleBranchStats : [],
     })
   } catch (error) {
     console.error('Reports API Error:', error)

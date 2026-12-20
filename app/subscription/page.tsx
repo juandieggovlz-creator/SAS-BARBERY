@@ -645,7 +645,7 @@ export default function SubscriptionPage() {
 
                   {/* Lista de características */}
                   <div className={`space-y-2.5 pt-4 border-t text-xs ${isCurrent ? 'border-zinc-800' : 'border-zinc-100 dark:border-zinc-800'}`}>
-                    {[...(plan.features ?? []).filter(feature => !/funciones premium|whats\s*app/i.test(feature)), ...(plan.maxClients > 0 ? [`Hasta ${plan.maxClients.toLocaleString('es-CO')} clientes registrados`] : [])].map((feat, i) => (
+                    {(plan.features ?? []).filter(feature => !/funciones premium|whats\s*app/i.test(feature)).map((feat, i) => (
                       <div key={i} className={`flex items-start gap-2 ${isCurrent ? 'text-zinc-300' : 'text-zinc-700 dark:text-zinc-300'}`}>
                         <Check size={14} className="text-amber-500 shrink-0 mt-0.5" />
                         <span>{feat}</span>

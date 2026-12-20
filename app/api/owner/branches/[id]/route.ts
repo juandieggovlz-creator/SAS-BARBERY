@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 import { recordAuditLog } from '@/lib/audit'
 
 export const dynamic = 'force-dynamic'
@@ -95,6 +96,10 @@ export async function PATCH(
     if (!session || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
     }
+    if (session.businessId) {
+      const blocked = await businessWriteBlockResponse(session.businessId)
+      if (blocked) return blocked
+    }
 
     const { id } = await context.params
     const company = await resolveOwnerCompany(session)
@@ -165,6 +170,10 @@ export async function DELETE(
     const session = await getSession('OWNER')
     if (!session || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+    }
+    if (session.businessId) {
+      const blocked = await businessWriteBlockResponse(session.businessId)
+      if (blocked) return blocked
     }
 
     const { id } = await context.params

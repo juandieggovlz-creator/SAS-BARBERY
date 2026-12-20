@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
-import { canAddBarber } from '@/lib/commercial-permissions'
+import { businessWriteBlockResponse, canAddBarber } from '@/lib/commercial-permissions'
 
 export async function PATCH(
   request: Request,
@@ -10,6 +10,10 @@ export async function PATCH(
   const session = await getSession()
   if (!session || (session.role !== 'OWNER' && session.role !== 'BRANCH_ADMIN' && session.role !== 'SUPER_ADMIN' && session.role !== 'ROOT_PLATFORM_OWNER')) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+  }
+  if (session.businessId) {
+    const blocked = await businessWriteBlockResponse(session.businessId)
+    if (blocked) return blocked
   }
 
   try {

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { businessWriteBlockResponse, getEffectiveSubscription } from '@/lib/commercial-permissions'
 
 export async function GET(request: Request) {
   const session = await getSession('BARBER')
@@ -149,6 +150,8 @@ export async function POST(request: Request) {
   if (!session || !session.barberId || !session.businessId) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const blocked = await businessWriteBlockResponse(session.businessId)
+  if (blocked) return blocked
 
   try {
     const body = await request.json()
@@ -164,7 +167,7 @@ export async function POST(request: Request) {
     // 1. VALIDACIÓN DE DUPLICADOS EN EL MISMO BUSINESS
     const existingClient = await prisma.client.findFirst({
       where: {
-        businessId: session.businessId,
+        businessId: session.businessId!,
         phone: cleanPhone
       },
       include: {
@@ -190,15 +193,24 @@ export async function POST(request: Request) {
     }
 
     // 2. CREACIÓN DEL CLIENTE
-    const newClient = await prisma.client.create({
+    const subscription = await getEffectiveSubscription(session.businessId)
+    const clientLimit = subscription.limits.maxClients
+    const newClient = await prisma.$transaction(async (tx) => {
+      const lockKey = `${session.businessId}:clients`
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`
+      const clientCount = await tx.client.count({ where: { businessId: session.businessId! } })
+      if (clientLimit !== null && clientLimit >= 0 && clientCount >= clientLimit) return null
+      return tx.client.create({
       data: {
-        businessId: session.businessId,
+        businessId: session.businessId!,
         name: cleanName,
         phone: cleanPhone,
         email: email?.trim() || null,
         internalNotes: initialNote?.trim() || null
       }
+      })
     })
+    if (!newClient) return NextResponse.json({ error: 'Has alcanzado el límite de clientes de tu plan.', code: 'CLIENT_LIMIT_REACHED' }, { status: 403 })
 
     // 3. REGISTRO DE NOTA INICIAL SI EXISTE
     if (initialNote && initialNote.trim()) {

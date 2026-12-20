@@ -89,6 +89,23 @@ export async function POST(request: Request) {
       where: { isActive: true },
       orderBy: { price: 'desc' },
     })
+    const submittedBarbers = normalizeInitialBarbers(Array.isArray(barbers) ? barbers : [])
+    const initialBarbers = normalizeInitialBarbers([
+      ...(ownerWorksAsBarber === true && ownerName
+        ? [{ name: ownerName, phone: ownerAccount?.phoneNumber || undefined, specialty: 'Barbero Profesional' }]
+        : []),
+      ...submittedBarbers,
+    ])
+    const currentBarbers = await prisma.barber.findMany({
+      where: { businessId: session.businessId, status: { not: 'INACTIVE' } },
+      select: { name: true },
+    })
+    const existingNameKeys = new Set(currentBarbers.map((barber) => barberNameKey(barber.name)))
+    const newProfilesCount = initialBarbers.filter((profile) => !existingNameKeys.has(barberNameKey(profile.name))).length
+    const initialBarberLimit = defaultPlan?.maxBarbers ?? 30
+    if (currentBarbers.length + newProfilesCount > initialBarberLimit) {
+      return NextResponse.json({ error: `La prueba permite hasta ${initialBarberLimit} perfiles profesionales.` }, { status: 400 })
+    }
 
     // Transacción atómica para actualizar el negocio y crear barberos/servicios iniciales
     await prisma.$transaction(async (tx) => {
@@ -144,13 +161,6 @@ export async function POST(request: Request) {
       }
 
       // Crear perfiles profesionales sin cambiar el rol ni crear cuentas de acceso.
-      const submittedBarbers = normalizeInitialBarbers(Array.isArray(barbers) ? barbers : [])
-      const initialBarbers = normalizeInitialBarbers([
-        ...(ownerWorksAsBarber === true && ownerName
-          ? [{ name: ownerName, phone: ownerAccount?.phoneNumber || undefined, specialty: 'Barbero Profesional' }]
-          : []),
-        ...submittedBarbers,
-      ])
       const existingBarbers = await tx.barber.findMany({
         where: { businessId: session.businessId! },
         select: { name: true },

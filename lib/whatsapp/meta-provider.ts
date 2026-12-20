@@ -1,7 +1,8 @@
 import { WhatsAppInteractiveMessageSpec, WhatsAppSendResult } from './types'
 import qrcode from 'qrcode'
 
-const AUTOMATED_WHATSAPP_ENABLED = process.env.WHATSAPP_AUTOMATION_ENABLED === 'true'
+// Keep outbound automation paused until the product is explicitly released.
+const AUTOMATED_WHATSAPP_ENABLED = false
 const AUTOMATED_WHATSAPP_DISABLED_RESULT: WhatsAppSendResult = {
   success: false,
   error: 'El envío externo está temporalmente deshabilitado.',

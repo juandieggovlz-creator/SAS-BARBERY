@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { ensurePaymentForAppointment } from '@/lib/payments'
 import { WhatsAppService } from '@/lib/whatsapp/whatsapp-service'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 
 export async function PATCH(
   request: Request,
@@ -11,6 +12,10 @@ export async function PATCH(
   const session = await getSession('BARBER') || await getSession('OWNER')
   if (!session || (!session.barberId && !session.businessId)) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+  }
+  if (session.businessId) {
+    const blocked = await businessWriteBlockResponse(session.businessId)
+    if (blocked) return blocked
   }
 
   try {

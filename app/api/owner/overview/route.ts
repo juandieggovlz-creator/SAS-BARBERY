@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
+import { getEffectiveSubscription } from '@/lib/commercial-permissions'
 import { evaluateBusinessBookingReadiness } from '@/lib/sync/availability-engine'
 import { createZonedDate, getZonedDateParts, resolveBusinessTimeZone } from '@/lib/timezone'
 
@@ -9,6 +10,7 @@ export async function GET(request: Request) {
   if (!session || !session.businessId || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const canUseCommissions = (await getEffectiveSubscription(session.businessId)).permissions.canUseCommissions
 
   const { searchParams } = new URL(request.url)
   const businessId = session.businessId
@@ -251,7 +253,7 @@ export async function GET(request: Request) {
         totalAppointments: barberAppts.length,
         completedAppointments: completedAppts.length,
         revenue,
-        estimatedCommission,
+        ...(canUseCommissions ? { estimatedCommission } : {}),
         hasSchedule: b.schedules.length > 0
       }
     }).sort((a, b) => b.revenue - a.revenue)

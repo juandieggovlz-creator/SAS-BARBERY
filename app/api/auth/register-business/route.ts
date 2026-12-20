@@ -146,6 +146,10 @@ export async function POST(request: Request) {
       where: { isActive: true },
       orderBy: { price: 'desc' }
     })
+    const initialBarberLimit = defaultTrialPlan?.maxBarbers ?? 30
+    if (initialBarbers.length > initialBarberLimit) {
+      return NextResponse.json({ error: `La prueba permite hasta ${initialBarberLimit} perfiles profesionales.` }, { status: 400 })
+    }
 
     // Execute atomic transaction: All or Nothing
     const { business, user, company } = await prisma.$transaction(async (tx) => {

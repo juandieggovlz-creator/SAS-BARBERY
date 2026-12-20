@@ -11,6 +11,7 @@ import {
   serializeDepositInstructionsWithConfig,
   DepositPaymentMethodsConfig,
 } from '@/lib/booking/deposit-config'
+import { businessWriteBlockResponse, canUseDeposits } from '@/lib/commercial-permissions'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,6 +24,11 @@ export async function POST(request: Request) {
       (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')
     ) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+    }
+    const blocked = await businessWriteBlockResponse(session.businessId)
+    if (blocked) return blocked
+    if (!(await canUseDeposits(session.businessId))) {
+      return NextResponse.json({ error: 'La gestión de anticipos no está incluida en el plan actual.', code: 'PLAN_UPGRADE_REQUIRED' }, { status: 403 })
     }
 
     const formData = await request.formData()
@@ -137,6 +143,11 @@ export async function DELETE(request: Request) {
       (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')
     ) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+    }
+    const blocked = await businessWriteBlockResponse(session.businessId)
+    if (blocked) return blocked
+    if (!(await canUseDeposits(session.businessId))) {
+      return NextResponse.json({ error: 'La gestión de anticipos no está incluida en el plan actual.', code: 'PLAN_UPGRADE_REQUIRED' }, { status: 403 })
     }
 
     const { method, qrUrl } = await request.json()

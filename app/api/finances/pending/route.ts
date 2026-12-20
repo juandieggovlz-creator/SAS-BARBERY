@@ -8,6 +8,7 @@ import {
   serializeAppointmentNotesWithMeta,
 } from '@/lib/booking/booking-metadata'
 import { recordAuditLog } from '@/lib/audit'
+import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 
 const ALLOWED_ROLES = ['OWNER', 'BRANCH_ADMIN', 'SUPER_ADMIN', 'ROOT_PLATFORM_OWNER']
 
@@ -24,6 +25,8 @@ export async function PATCH(request: Request) {
   ) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const blocked = await businessWriteBlockResponse(session.businessId)
+  if (blocked) return blocked
 
   try {
     const {

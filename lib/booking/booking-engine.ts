@@ -27,6 +27,7 @@ import {
 } from '@/lib/sync/availability-engine'
 import {
   calculateDepositAmount,
+  DEFAULT_PAYMENT_METHODS_CONFIG,
   parseBusinessDepositConfig,
 } from '@/lib/booking/deposit-config'
 import {
@@ -39,6 +40,7 @@ import {
 } from '@/lib/booking/booking-metadata'
 import { generatePaymentCode } from '@/lib/payments'
 import { recordAuditLog } from '@/lib/audit'
+import { getBusinessWriteBlock, getEffectiveSubscription } from '@/lib/commercial-permissions'
 
 export class BookingEngineError extends Error {
   statusCode: number
@@ -128,6 +130,10 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
     )
   }
 
+  const writeBlock = await getBusinessWriteBlock(businessId)
+  if (writeBlock) throw new BookingEngineError(writeBlock.message, 403, writeBlock.code)
+  const effectiveSubscription = await getEffectiveSubscription(businessId)
+
   // 1. Liberar reservas temporales vencidas antes de validar disponibilidad
   await expireStaleHoldsForBusiness(businessId)
 
@@ -214,6 +220,14 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
   const reqEndTimeStr =
     endParts.dateStr !== startParts.dateStr ? '23:59' : endParts.timeStr
 
+  const monthParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota', year: 'numeric', month: '2-digit'
+  }).formatToParts(appointmentStart)
+  const monthYear = Number(monthParts.find((part) => part.type === 'year')?.value)
+  const monthNumber = Number(monthParts.find((part) => part.type === 'month')?.value)
+  const monthStart = new Date(Date.UTC(monthYear, monthNumber - 1, 1, 5))
+  const nextMonthStart = new Date(Date.UTC(monthYear, monthNumber, 1, 5))
+
   // Verificar horario general de la barbería
   const parsedBusinessSchedule = business.page?.businessHours
     ? parseSchedule(business.page.businessHours)
@@ -273,6 +287,17 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
 
   // 6. Transacción interactiva con bloqueo transaccional PostgreSQL para evitar doble reserva concurrente
   const result = await prisma.$transaction(async (tx) => {
+    // Serialize monthly quota checks across barbers so parallel requests cannot exceed the cap.
+    const quotaLockKey = `${businessId}:appointments:${monthYear}-${String(monthNumber).padStart(2, '0')}`
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${quotaLockKey}))`
+    const monthlyAppointments = await tx.appointment.count({
+      where: { businessId, date: { gte: monthStart, lt: nextMonthStart } },
+    })
+    const appointmentLimit = effectiveSubscription.limits.maxAppointments
+    if (appointmentLimit !== null && appointmentLimit >= 0 && monthlyAppointments >= appointmentLimit) {
+      throw new BookingEngineError(`Has alcanzado el límite de ${appointmentLimit} citas mensuales de tu plan.`, 403, 'APPOINTMENT_LIMIT_REACHED')
+    }
+
     let selectedBarber: (typeof candidateBarbers)[0] | null = null
     let lastRejectionReason = 'El horario seleccionado ya no está disponible.'
 
@@ -382,6 +407,13 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
 
       const isConsentGiven = Boolean(whatsappConsent)
       if (!resolvedClient) {
+        const clientLockKey = `${businessId}:clients`
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${clientLockKey}))`
+        const clientCount = await tx.client.count({ where: { businessId } })
+        const clientLimit = effectiveSubscription.limits.maxClients
+        if (clientLimit !== null && clientLimit >= 0 && clientCount >= clientLimit) {
+          throw new BookingEngineError(`Has alcanzado el límite de ${clientLimit} clientes de tu plan.`, 403, 'CLIENT_LIMIT_REACHED')
+        }
         resolvedClient = await tx.client.create({
           data: {
             businessId,
@@ -437,13 +469,20 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
 
     // 8. Calcular configuración de anticipo
     const depositConfig = parseBusinessDepositConfig(business)
+    const depositsEnabledForPlan = depositConfig.depositEnabled && effectiveSubscription.permissions.canUseDeposits
+    const effectiveDepositConfig = {
+      ...depositConfig,
+      depositEnabled: depositsEnabledForPlan,
+      cleanInstructions: depositsEnabledForPlan ? depositConfig.cleanInstructions : '',
+      paymentMethods: depositsEnabledForPlan ? depositConfig.paymentMethods : DEFAULT_PAYMENT_METHODS_CONFIG,
+    }
     const { depositRequired, remainingBalance } = calculateDepositAmount(
       totalPrice,
-      depositConfig
+      effectiveDepositConfig
     )
 
     const isDepositRequiredForChannel =
-      depositConfig.depositEnabled &&
+      depositsEnabledForPlan &&
       depositRequired > 0 &&
       (source === 'PUBLIC_WEB' || source === 'WHATSAPP')
 
@@ -458,7 +497,7 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
         ? new Date(Date.now() + holdMinutes * 60 * 1000).toISOString()
         : null
 
-    const hasInitialProof = Boolean(proofUrl && String(proofUrl).trim().length > 0)
+    const hasInitialProof = Boolean(effectiveDepositRequired > 0 && proofUrl && String(proofUrl).trim().length > 0)
 
     // ── CONFIRMACIÓN AUTOMÁTICA INTELIGENTE ──
     // Cuando la barbería no exige anticipo (o la reserva es creada por el dueño/barbero desde su panel):
@@ -487,8 +526,8 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
       holdExpiresAt,
       proofUrl: hasInitialProof ? String(proofUrl).trim() : null,
       proofSubmittedAt: hasInitialProof ? new Date().toISOString() : null,
-      depositChannelLabel: depositChannelLabel || null,
-      proofReference: proofReference || null,
+      depositChannelLabel: effectiveDepositRequired > 0 ? (depositChannelLabel || null) : null,
+      proofReference: effectiveDepositRequired > 0 ? (proofReference || null) : null,
       source,
     }
 
@@ -531,7 +570,7 @@ export async function createCentralizedBooking(input: CreateBookingInput) {
 
     return {
       appointment: createdAppointment,
-      depositConfig,
+      depositConfig: effectiveDepositConfig,
       financials: resolveAppointmentFinancials(createdAppointment),
     }
   })
@@ -632,6 +671,10 @@ export async function submitDepositProof(input: SubmitDepositProofInput) {
       404,
       'APPOINTMENT_NOT_FOUND'
     )
+  }
+
+  if (Number(appointment.depositRequired || 0) <= 0) {
+    throw new BookingEngineError('La recepción de anticipos no está habilitada para esta reserva.', 403, 'DEPOSITS_DISABLED')
   }
 
   const { cleanNotes, meta } = parseAppointmentNotesAndMeta(appointment.notes)

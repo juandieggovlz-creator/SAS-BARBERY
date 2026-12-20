@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { randomUUID } from 'crypto'
 import { getSession } from '@/lib/auth'
 import { sendBarberInviteEmail } from '@/lib/email'
-import { canAddBarber, getEffectiveSubscription } from '@/lib/commercial-permissions'
+import { businessWriteBlockResponse, canAddBarber, getEffectiveSubscription } from '@/lib/commercial-permissions'
 
 export async function GET() {
   const session = await getSession()
@@ -33,8 +33,11 @@ export async function GET() {
     const effectiveSub = await getEffectiveSubscription(session.businessId).catch(() => null)
     const effectiveMaxBarbers = effectiveSub?.limits.maxBarbers ?? 3
     const planName = effectiveSub?.plan.name || 'Básico'
+    const visibleBarbers = effectiveSub?.permissions.canUseCommissions
+      ? barbers
+      : barbers.map(({ commission: _commission, ...barber }) => barber)
 
-    return NextResponse.json(barbers, {
+    return NextResponse.json(visibleBarbers, {
       headers: {
         'X-Plan-Max-Barbers': String(effectiveMaxBarbers),
         'X-Plan-Name': planName
@@ -51,6 +54,8 @@ export async function POST(request: Request) {
   if (!session || !session.businessId || (session.role !== 'OWNER' && session.role !== 'SUPER_ADMIN')) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
+  const blocked = await businessWriteBlockResponse(session.businessId)
+  if (blocked) return blocked
 
   const body = await request.json()
   const { name, email, avatar, specialty, phone } = body
