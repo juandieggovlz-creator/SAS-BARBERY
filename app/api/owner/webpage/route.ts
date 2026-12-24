@@ -4,6 +4,11 @@ import { getSession } from '@/lib/auth'
 import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
 import { parseSchedule } from '@/lib/schedule'
 import { extractMotionConfigFromPage, embedMotionConfigInSchedule } from '@/lib/motion-presets'
+import {
+  extractBookingLinkConfig,
+  embedBookingLinkConfigInSchedule,
+  sortBarbersByOrder,
+} from '@/lib/booking-link-config'
 import { sanitizeGalleryItem } from '@/lib/gallery'
 
 export async function GET() {
@@ -26,8 +31,18 @@ export async function GET() {
       return NextResponse.json({ error: 'Negocio no encontrado' }, { status: 404 })
     }
 
+    const bookingLinkConfig = extractBookingLinkConfig(business.page, business)
+    const sortedBarbers = sortBarbersByOrder(business.barbers, bookingLinkConfig.barberOrder)
+    const enrichedServices = business.services.map((s) => ({
+      ...s,
+      imageUrl: bookingLinkConfig.serviceImages[s.id] || null,
+    }))
+
     const enrichedBusiness = {
       ...business,
+      barbers: sortedBarbers,
+      services: enrichedServices,
+      bookingLinkConfig,
       page: business.page
         ? {
             ...business.page,
@@ -53,11 +68,45 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await request.json()
-    const { name, phone, address, mapsUrl, description, email, logo, page } = body
+    const { name, slug, phone, address, mapsUrl, description, email, logo, page, bookingLinkConfig } = body
+
+    let normalizedSlug: string | undefined = undefined
+    if (slug !== undefined) {
+      normalizedSlug = String(slug)
+        .toLowerCase()
+        .trim()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-+|-+$/g, '')
+
+      if (!normalizedSlug || normalizedSlug.length < 3) {
+        return NextResponse.json(
+          { error: 'El slug del enlace debe tener al menos 3 caracteres alfanuméricos.' },
+          { status: 400 }
+        )
+      }
+
+      const conflicting = await prisma.business.findFirst({
+        where: {
+          slug: { equals: normalizedSlug, mode: 'insensitive' },
+          id: { not: session.businessId },
+        },
+        select: { id: true },
+      })
+      if (conflicting) {
+        return NextResponse.json(
+          { error: `El enlace "/b/${normalizedSlug}" ya está ocupado por otra barbería. Elige otro slug.` },
+          { status: 409 }
+        )
+      }
+    }
 
     // Update Business fields if provided
     const hasBusinessUpdates =
       name !== undefined ||
+      normalizedSlug !== undefined ||
       phone !== undefined ||
       address !== undefined ||
       mapsUrl !== undefined ||
@@ -70,6 +119,7 @@ export async function PATCH(request: Request) {
         where: { id: session.businessId },
         data: {
           ...(name ? { name: String(name).trim() } : {}),
+          ...(normalizedSlug ? { slug: normalizedSlug } : {}),
           ...(phone !== undefined ? { phone: phone ? String(phone).trim() : null } : {}),
           ...(address !== undefined ? { address: address ? String(address).trim() : null } : {}),
           ...(mapsUrl !== undefined ? { mapsUrl: mapsUrl ? String(mapsUrl).trim() : null } : {}),
@@ -80,89 +130,97 @@ export async function PATCH(request: Request) {
       })
     }
 
-    // Update Page Configuration
-    if (page) {
+    // Update Page Configuration (or embedded bookingLinkConfig)
+    if (page || bookingLinkConfig) {
+      const pageObj = page || {}
       // Helper to get string or null
       const strOrNull = (v: any) => (v !== undefined ? (v ? String(v) : null) : undefined)
 
       // Sanitize gallery and testimonials as proper JSON arrays
-      const galleryVal = page.gallery !== undefined
-        ? (Array.isArray(page.gallery)
-            ? page.gallery
+      const galleryVal = pageObj.gallery !== undefined
+        ? (Array.isArray(pageObj.gallery)
+            ? pageObj.gallery
                 .map((raw: unknown, idx: number) => sanitizeGalleryItem(raw, idx))
                 .filter(Boolean)
             : [])
         : undefined
-      const testimonialsVal = page.testimonials !== undefined
-        ? (Array.isArray(page.testimonials) ? page.testimonials : [])
+      const testimonialsVal = pageObj.testimonials !== undefined
+        ? (Array.isArray(pageObj.testimonials) ? pageObj.testimonials : [])
         : undefined
 
       // Build the update data — only include fields that are defined
       const updateData: Record<string, any> = {}
 
-      if (page.theme !== undefined)         updateData.theme = String(page.theme)
-      if (page.primaryColor !== undefined)  updateData.primaryColor = String(page.primaryColor)
-      if (page.secondaryColor !== undefined) updateData.secondaryColor = String(page.secondaryColor)
-      if (page.accentColor !== undefined)   updateData.accentColor = String(page.accentColor)
-      if (page.fontFamily !== undefined)    updateData.fontFamily = String(page.fontFamily)
+      if (pageObj.theme !== undefined)         updateData.theme = String(pageObj.theme)
+      if (pageObj.primaryColor !== undefined)  updateData.primaryColor = String(pageObj.primaryColor)
+      if (pageObj.secondaryColor !== undefined) updateData.secondaryColor = String(pageObj.secondaryColor)
+      if (pageObj.accentColor !== undefined)   updateData.accentColor = String(pageObj.accentColor)
+      if (pageObj.fontFamily !== undefined)    updateData.fontFamily = String(pageObj.fontFamily)
 
-      if (page.whatsapp !== undefined)      updateData.whatsapp = strOrNull(page.whatsapp)
-      if (page.showWhatsapp !== undefined)  updateData.showWhatsapp = Boolean(page.showWhatsapp)
-      if (page.instagram !== undefined)     updateData.instagram = strOrNull(page.instagram)
-      if (page.showInstagram !== undefined) updateData.showInstagram = Boolean(page.showInstagram)
-      if (page.facebook !== undefined)      updateData.facebook = strOrNull(page.facebook)
-      if (page.showFacebook !== undefined)  updateData.showFacebook = Boolean(page.showFacebook)
-      if (page.tiktok !== undefined)        updateData.tiktok = strOrNull(page.tiktok)
-      if (page.showTiktok !== undefined)    updateData.showTiktok = Boolean(page.showTiktok)
-      if (page.youtube !== undefined)       updateData.youtube = strOrNull(page.youtube)
-      if (page.showYoutube !== undefined)   updateData.showYoutube = Boolean(page.showYoutube)
-      if (page.twitter !== undefined)       updateData.twitter = strOrNull(page.twitter)
-      if (page.showTwitter !== undefined)   updateData.showTwitter = Boolean(page.showTwitter)
+      if (pageObj.whatsapp !== undefined)      updateData.whatsapp = strOrNull(pageObj.whatsapp)
+      if (pageObj.showWhatsapp !== undefined)  updateData.showWhatsapp = Boolean(pageObj.showWhatsapp)
+      if (pageObj.instagram !== undefined)     updateData.instagram = strOrNull(pageObj.instagram)
+      if (pageObj.showInstagram !== undefined) updateData.showInstagram = Boolean(pageObj.showInstagram)
+      if (pageObj.facebook !== undefined)      updateData.facebook = strOrNull(pageObj.facebook)
+      if (pageObj.showFacebook !== undefined)  updateData.showFacebook = Boolean(pageObj.showFacebook)
+      if (pageObj.tiktok !== undefined)        updateData.tiktok = strOrNull(pageObj.tiktok)
+      if (pageObj.showTiktok !== undefined)    updateData.showTiktok = Boolean(pageObj.showTiktok)
+      if (pageObj.youtube !== undefined)       updateData.youtube = strOrNull(pageObj.youtube)
+      if (pageObj.showYoutube !== undefined)   updateData.showYoutube = Boolean(pageObj.showYoutube)
+      if (pageObj.twitter !== undefined)       updateData.twitter = strOrNull(pageObj.twitter)
+      if (pageObj.showTwitter !== undefined)   updateData.showTwitter = Boolean(pageObj.showTwitter)
 
-      if (page.showPrices !== undefined)    updateData.showPrices = Boolean(page.showPrices)
-      if (page.showTeam !== undefined)      updateData.showTeam = Boolean(page.showTeam)
-      if (page.showServices !== undefined)  updateData.showServices = Boolean(page.showServices)
-      if (page.requireBarber !== undefined) updateData.requireBarber = Boolean(page.requireBarber)
+      if (pageObj.showPrices !== undefined)    updateData.showPrices = Boolean(pageObj.showPrices)
+      if (pageObj.showTeam !== undefined)      updateData.showTeam = Boolean(pageObj.showTeam)
+      if (pageObj.showServices !== undefined)  updateData.showServices = Boolean(pageObj.showServices)
+      if (pageObj.requireBarber !== undefined) updateData.requireBarber = Boolean(pageObj.requireBarber)
 
-      if (page.coverTitle !== undefined)    updateData.coverTitle = strOrNull(page.coverTitle)
-      if (page.coverSubtitle !== undefined) updateData.coverSubtitle = strOrNull(page.coverSubtitle)
-      if (page.bannerUrl !== undefined)     updateData.bannerUrl = strOrNull(page.bannerUrl)
-      if (page.slogan !== undefined)        updateData.slogan = strOrNull(page.slogan)
+      if (pageObj.coverTitle !== undefined)    updateData.coverTitle = strOrNull(pageObj.coverTitle)
+      if (pageObj.coverSubtitle !== undefined) updateData.coverSubtitle = strOrNull(pageObj.coverSubtitle)
+      if (pageObj.bannerUrl !== undefined)     updateData.bannerUrl = strOrNull(pageObj.bannerUrl)
+      if (pageObj.slogan !== undefined)        updateData.slogan = strOrNull(pageObj.slogan)
+
+      const existingPageRecord = await prisma.businessPage.findUnique({
+        where: { businessId: session.businessId },
+        select: { id: true, businessHours: true }
+      })
+
       if (
-        page.businessHours !== undefined ||
-        page.scheduleJson !== undefined ||
-        page.motionStyle !== undefined ||
-        page.enableScrollSequence !== undefined ||
-        page.sequencePattern !== undefined ||
-        page.sequenceFrameCount !== undefined ||
-        page.showPhone !== undefined ||
-        page.showEmail !== undefined ||
-        page.defaultColorMode !== undefined
+        bookingLinkConfig ||
+        pageObj.businessHours !== undefined ||
+        pageObj.scheduleJson !== undefined ||
+        pageObj.motionStyle !== undefined ||
+        pageObj.enableScrollSequence !== undefined ||
+        pageObj.sequencePattern !== undefined ||
+        pageObj.sequenceFrameCount !== undefined ||
+        pageObj.showPhone !== undefined ||
+        pageObj.showEmail !== undefined ||
+        pageObj.defaultColorMode !== undefined
       ) {
-        const baseSchedule = parseSchedule(page.scheduleJson || page.businessHours)
+        const rawScheduleInput = pageObj.scheduleJson || pageObj.businessHours || existingPageRecord?.businessHours
+        const baseSchedule = parseSchedule(rawScheduleInput)
         const withMotion = embedMotionConfigInSchedule(baseSchedule, {
-          motionStyle: page.motionStyle,
-          enableScrollSequence: page.enableScrollSequence,
-          sequencePattern: page.sequencePattern,
-          sequenceFrameCount: page.sequenceFrameCount,
-          showPhone: page.showPhone !== undefined ? Boolean(page.showPhone) : true,
-          showEmail: page.showEmail !== undefined ? Boolean(page.showEmail) : true,
-          defaultColorMode: page.defaultColorMode === 'light' ? 'light' : 'dark',
+          motionStyle: pageObj.motionStyle,
+          enableScrollSequence: pageObj.enableScrollSequence,
+          sequencePattern: pageObj.sequencePattern,
+          sequenceFrameCount: pageObj.sequenceFrameCount,
+          showPhone: pageObj.showPhone !== undefined ? Boolean(pageObj.showPhone) : true,
+          showEmail: pageObj.showEmail !== undefined ? Boolean(pageObj.showEmail) : true,
+          defaultColorMode: pageObj.defaultColorMode === 'light' ? 'light' : 'dark',
         })
-        updateData.businessHours = JSON.stringify(withMotion)
+        const prevBookingCfg = extractBookingLinkConfig({ businessHours: existingPageRecord?.businessHours })
+        const withBookingCfg = embedBookingLinkConfigInSchedule(withMotion, {
+          ...prevBookingCfg,
+          ...(bookingLinkConfig || {}),
+        })
+        updateData.businessHours = JSON.stringify(withBookingCfg)
       }
 
       // Json fields: pass array directly (never null, default to [])
       if (galleryVal !== undefined)         updateData.gallery = galleryVal
       if (testimonialsVal !== undefined)    updateData.testimonials = testimonialsVal
 
-      // Check if a page record already exists for this business
-      const existingPage = await prisma.businessPage.findUnique({
-        where: { businessId: session.businessId },
-        select: { id: true }
-      })
-
-      if (existingPage) {
+      if (existingPageRecord) {
         // UPDATE existing record
         await prisma.businessPage.update({
           where: { businessId: session.businessId },
@@ -187,9 +245,20 @@ export async function PATCH(request: Request) {
       }
     })
 
+    const finalBookingCfg = finalResult ? extractBookingLinkConfig(finalResult.page, finalResult) : null
     const enrichedFinal = finalResult
       ? {
           ...finalResult,
+          barbers: finalBookingCfg
+            ? sortBarbersByOrder(finalResult.barbers, finalBookingCfg.barberOrder)
+            : finalResult.barbers,
+          services: finalBookingCfg
+            ? finalResult.services.map((s) => ({
+                ...s,
+                imageUrl: finalBookingCfg.serviceImages[s.id] || null,
+              }))
+            : finalResult.services,
+          bookingLinkConfig: finalBookingCfg,
           page: finalResult.page
             ? {
                 ...finalResult.page,

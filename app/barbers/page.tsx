@@ -2,9 +2,10 @@
 
 import { useEffect, useState, useRef } from 'react'
 import { toast } from 'sonner'
-import { Scissors, UserPlus, X, Trash2, Link as LinkIcon, Copy, Check, Search, RefreshCw, Pencil, Image as ImageIcon, ExternalLink, Zap, Lock, Upload, Camera, Loader2 } from 'lucide-react'
+import { Scissors, UserPlus, X, Trash2, Link as LinkIcon, Copy, Check, Search, RefreshCw, Pencil, Image as ImageIcon, ExternalLink, Zap, Lock, Upload, Camera, Loader2, ArrowUp, ArrowDown } from 'lucide-react'
 import { ConfirmImageDeleteModal } from '@/components/ui/ConfirmImageDeleteModal'
 import { getBarberInviteUrl } from '@/lib/url'
+import { sortBarbersByOrder } from '@/lib/booking-link-config'
 
 interface Barber {
   id: string
@@ -42,6 +43,8 @@ export default function BarbersPage() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [showDeleteBarberAvatarConfirm, setShowDeleteBarberAvatarConfirm] = useState(false)
   const [showDeleteNewAvatarConfirm, setShowDeleteNewAvatarConfirm] = useState(false)
+  const [barberOrder, setBarberOrder] = useState<string[]>([])
+  const [reorderingId, setReorderingId] = useState<string | null>(null)
   const editAvatarInputRef = useRef<HTMLInputElement>(null)
   const newAvatarInputRef = useRef<HTMLInputElement>(null)
   const [barberToDelete, setBarberToDelete] = useState<Barber | null>(null)
@@ -61,15 +64,62 @@ export default function BarbersPage() {
 
   const fetchBarbers = async () => {
     try {
-      const res = await fetch('/api/barbers', { cache: 'no-store' })
+      const [res, wpRes] = await Promise.all([
+        fetch('/api/barbers', { cache: 'no-store' }),
+        fetch('/api/owner/webpage', { cache: 'no-store' }),
+      ])
       if (!res.ok) throw new Error()
       const limitH = res.headers.get('x-plan-max-barbers')
       if (limitH) setMaxBarbers(parseInt(limitH, 10))
       const planH = res.headers.get('x-plan-name')
       if (planH) setPlanName(planH)
-      setBarbers(await res.json())
+      const rawBarbers: Barber[] = await res.json()
+      let order: string[] = []
+      if (wpRes.ok) {
+        const wpData = await wpRes.json()
+        if (Array.isArray(wpData?.bookingLinkConfig?.barberOrder)) {
+          order = wpData.bookingLinkConfig.barberOrder
+        }
+      }
+      setBarberOrder(order)
+      setBarbers(sortBarbersByOrder(rawBarbers, order))
     } catch { toast.error('Error al cargar barberos') }
     finally { setLoading(false) }
+  }
+
+  const handleMoveBarber = async (barberId: string, direction: 'up' | 'down') => {
+    const currentOrder = barbers.map((b) => b.id)
+    const idx = currentOrder.indexOf(barberId)
+    if (idx === -1) return
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1
+    if (targetIdx < 0 || targetIdx >= currentOrder.length) return
+
+    const nextOrder = [...currentOrder]
+    const [moved] = nextOrder.splice(idx, 1)
+    nextOrder.splice(targetIdx, 0, moved)
+
+    setBarberOrder(nextOrder)
+    setBarbers(sortBarbersByOrder(barbers, nextOrder))
+    setReorderingId(barberId)
+    try {
+      const res = await fetch('/api/owner/webpage', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingLinkConfig: { barberOrder: nextOrder } }),
+      })
+      if (!res.ok) throw new Error()
+      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+        const ch = new BroadcastChannel('barberos_catalog_sync')
+        ch.postMessage({ type: 'CATALOG_UPDATED', timestamp: Date.now() })
+        ch.close()
+      }
+      toast.success('Orden actualizado')
+    } catch {
+      toast.error('No se pudo guardar el orden')
+      fetchBarbers()
+    } finally {
+      setReorderingId(null)
+    }
   }
 
   useEffect(() => { fetchBarbers() }, [])
@@ -551,7 +601,7 @@ export default function BarbersPage() {
                         <img
                           src={barber.avatar}
                           alt={barber.name}
-                          className="w-10 h-10 rounded-xl object-cover border border-zinc-200 shrink-0"
+                          className="w-10 h-13 rounded-xl object-cover object-top border border-zinc-200 shrink-0"
                         />
                       ) : (
                         <div className="w-10 h-10 bg-zinc-950 rounded-xl flex items-center justify-center text-white text-sm font-black shrink-0">
@@ -684,6 +734,26 @@ export default function BarbersPage() {
                           <X className="w-3.5 h-3.5" />
                         </button>
                       )}
+
+                      {/* Reordenar en Link de Reservas */}
+                      <button
+                        type="button"
+                        onClick={() => handleMoveBarber(barber.id, 'up')}
+                        disabled={reorderingId === barber.id || barbers[0]?.id === barber.id}
+                        className="p-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 disabled:opacity-30 text-zinc-600 hover:text-zinc-900 transition-all cursor-pointer"
+                        title="Subir en el orden"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMoveBarber(barber.id, 'down')}
+                        disabled={reorderingId === barber.id || barbers[barbers.length - 1]?.id === barber.id}
+                        className="p-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 disabled:opacity-30 text-zinc-600 hover:text-zinc-900 transition-all cursor-pointer"
+                        title="Bajar en el orden"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
 
                       {/* Botón Editar */}
                       <button

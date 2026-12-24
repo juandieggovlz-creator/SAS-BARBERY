@@ -86,6 +86,22 @@ export async function POST(request: Request) {
       proofReference: proofReference || null,
     })
 
+    // Notificación desacoplada para dueño y barbero asignado (in-app + Web Push; futura extensión API oficial)
+    import('@/lib/notification-service')
+      .then(({ notificationService }) =>
+        notificationService.notifyAppointmentEvent({
+          eventType: 'APPOINTMENT_CREATED',
+          appointmentId: appointment.id,
+          businessId: appointment.businessId,
+          barberId: appointment.barberId,
+          clientName: appointment.client.name,
+          serviceName: financials.serviceNamesJoined || appointment.service.name,
+        })
+      )
+      .catch((err) => {
+        console.warn('[PublicAppointment] Error en notificationService:', err)
+      })
+
     // Web reservations must work independently of the optional Meta integration.
     if (whatsappConsent === true) {
       try {

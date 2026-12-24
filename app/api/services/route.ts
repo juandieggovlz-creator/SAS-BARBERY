@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { Prisma } from '@prisma/client'
 import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
+import { extractBookingLinkConfig, embedBookingLinkConfigInSchedule } from '@/lib/booking-link-config'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,14 +29,25 @@ export async function GET(request: Request) {
     whereClause.isActive = true
   }
 
-  const services = await prisma.service.findMany({
-    where: whereClause,
-    orderBy: [
-      { category: 'asc' },
-      { name: 'asc' }
-    ]
-  })
-  return NextResponse.json(services)
+  const [services, page] = await Promise.all([
+    prisma.service.findMany({
+      where: whereClause,
+      orderBy: [
+        { category: 'asc' },
+        { name: 'asc' }
+      ]
+    }),
+    prisma.businessPage.findUnique({
+      where: { businessId: session.businessId },
+      select: { businessHours: true }
+    })
+  ])
+  const { serviceImages } = extractBookingLinkConfig(page)
+  const enriched = services.map((s) => ({
+    ...s,
+    imageUrl: serviceImages[s.id] || null,
+  }))
+  return NextResponse.json(enriched)
 }
 
 export async function POST(request: Request) {
@@ -47,7 +59,7 @@ export async function POST(request: Request) {
   if (blocked) return blocked
 
   const body = await request.json()
-  const { name, duration, price, category, description, isActive } = body
+  const { name, duration, price, category, description, isActive, imageUrl } = body
 
   if (!name || typeof name !== 'string' || !name.trim()) {
     return NextResponse.json({ error: 'El nombre del servicio es obligatorio' }, { status: 400 })
@@ -104,5 +116,28 @@ export async function POST(request: Request) {
     } 
   })
 
-  return NextResponse.json(service, { status: 201 })
+  const cleanImageUrl = typeof imageUrl === 'string' && imageUrl.trim()
+    ? imageUrl.trim().slice(0, 1000)
+    : null
+
+  if (cleanImageUrl) {
+    const existingPage = await prisma.businessPage.findUnique({
+      where: { businessId: session.businessId },
+      select: { businessHours: true }
+    })
+    const prevCfg = extractBookingLinkConfig(existingPage)
+    const nextSchedule = embedBookingLinkConfigInSchedule(existingPage?.businessHours, {
+      serviceImages: { ...prevCfg.serviceImages, [service.id]: cleanImageUrl }
+    })
+    await prisma.businessPage.upsert({
+      where: { businessId: session.businessId },
+      update: { businessHours: JSON.stringify(nextSchedule) },
+      create: {
+        businessId: session.businessId,
+        businessHours: JSON.stringify(nextSchedule),
+      }
+    })
+  }
+
+  return NextResponse.json({ ...service, imageUrl: cleanImageUrl }, { status: 201 })
 }

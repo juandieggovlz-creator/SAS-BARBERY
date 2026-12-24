@@ -18,6 +18,7 @@ import {
   FileText,
   MessageSquare,
   Globe,
+  Link2,
   Settings,
   LogOut,
   X,
@@ -210,7 +211,7 @@ export default function OwnerSidebar() {
     {
       title: 'SISTEMA',
       items: [
-        { label: 'Página Web', href: '/webpage', icon: Globe },
+        { label: 'Link de Reservas', href: '/webpage', icon: Link2 },
         { label: 'Integraciones', href: '/integrations', icon: Globe },
         { label: 'Configuración', href: '/settings', icon: Settings },
         { label: 'Membresía & Plan', href: '/subscription', icon: Crown },

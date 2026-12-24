@@ -6,39 +6,10 @@ import { Bell, Calendar, MessageSquare, StickyNote, CheckCheck, Trash2, ChevronR
 import { AppNotification } from '@/app/api/notifications/route'
 import NotificationModal from './NotificationModal'
 import NotificationSettingsModal from './NotificationSettingsModal'
+import { soundService } from '@/lib/sound-service'
 
 function playChimeSound() {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    if (!AudioCtx) return
-    const ctx = new AudioCtx()
-    
-    // Note 1: E5 (659.25Hz)
-    const osc1 = ctx.createOscillator()
-    const gain1 = ctx.createGain()
-    osc1.type = 'sine'
-    osc1.frequency.setValueAtTime(659.25, ctx.currentTime)
-    gain1.gain.setValueAtTime(0.15, ctx.currentTime)
-    gain1.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5)
-    osc1.connect(gain1)
-    gain1.connect(ctx.destination)
-    osc1.start(ctx.currentTime)
-    osc1.stop(ctx.currentTime + 0.5)
-
-    // Note 2: B5 (987.77Hz) after 150ms
-    const osc2 = ctx.createOscillator()
-    const gain2 = ctx.createGain()
-    osc2.type = 'sine'
-    osc2.frequency.setValueAtTime(987.77, ctx.currentTime + 0.15)
-    gain2.gain.setValueAtTime(0.2, ctx.currentTime + 0.15)
-    gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.7)
-    osc2.connect(gain2)
-    gain2.connect(ctx.destination)
-    osc2.start(ctx.currentTime + 0.15)
-    osc2.stop(ctx.currentTime + 0.7)
-  } catch {
-    // AudioContext blocked or not supported
-  }
+  soundService.playNewBookingAlert()
 }
 
 export default function NotificationBell() {

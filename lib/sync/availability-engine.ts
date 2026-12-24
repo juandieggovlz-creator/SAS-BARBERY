@@ -89,6 +89,7 @@ export interface AvailabilityDiagnosticResult {
   ownerActionLabel?: string
   slots: AvailableSlot[]
   webSlots: SlotForWeb[]
+  allSlots?: Array<{ time: string; barberIds: string[]; available: boolean }>
 }
 
 export interface BusinessReadinessCheckItem {
@@ -623,6 +624,7 @@ export async function diagnoseSlotAvailability(
 
     const availableMap = new Map<string, AvailableSlot>()
     const webSlotMap = new Map<string, string[]>()
+    const allShiftTimes = new Set<string>()
 
     let anyBarberWorksToday = false
     let anyShortGapFound = false
@@ -660,6 +662,10 @@ export async function diagnoseSlotAvailability(
         const timeStr = `${pad(cursorParts.hour)}:${pad(cursorParts.minute)}`
 
         let freeForWindow = cursor.getTime() >= now.getTime()
+
+        if (cursor.getTime() >= now.getTime() && fitsRequestedDuration) {
+          allShiftTimes.add(timeStr)
+        }
 
         if (freeForWindow) {
           for (const block of barber.blocks) {
@@ -729,6 +735,16 @@ export async function diagnoseSlotAvailability(
     const webSlots = Array.from(webSlotMap.entries())
       .map(([time, barberIds]) => ({ time, barberIds }))
       .sort((a, b) => a.time.localeCompare(b.time))
+    const allSlots = Array.from(allShiftTimes)
+      .sort((a, b) => a.localeCompare(b))
+      .map((time) => {
+        const barberIds = webSlotMap.get(time) || []
+        return {
+          time,
+          barberIds,
+          available: barberIds.length > 0,
+        }
+      })
 
     if (slots.length > 0) {
       return {
@@ -738,6 +754,7 @@ export async function diagnoseSlotAvailability(
         ownerMessage: `${slots.length} turnos disponibles para ${dateStr}.`,
         slots,
         webSlots,
+        allSlots,
       }
     }
 
@@ -777,6 +794,7 @@ export async function diagnoseSlotAvailability(
       ownerMessage: `Agenda completa o jornada finalizada para el ${dateStr}.`,
       slots: [],
       webSlots: [],
+      allSlots,
     }
   } catch (err) {
     console.error('[AvailabilityEngine] Error interno diagnosticando disponibilidad:', err)

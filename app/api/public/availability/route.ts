@@ -54,6 +54,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         slots: diagnostic.webSlots,
+        allSlots: diagnostic.allSlots || [],
         diagnostic: {
           code: diagnostic.code,
           isConfigurationIssue: diagnostic.isConfigurationIssue,

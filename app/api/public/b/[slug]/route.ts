@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { extractMotionConfigFromPage } from '@/lib/motion-presets'
+import { extractBookingLinkConfig, sortBarbersByOrder } from '@/lib/booking-link-config'
 import { parseBusinessDepositConfig } from '@/lib/booking/deposit-config'
 import { getEffectiveSubscription } from '@/lib/commercial-permissions'
 import { evaluateBusinessBookingReadiness } from '@/lib/sync/availability-engine'
@@ -140,9 +141,19 @@ export async function GET(
     const { whatsAppIntegration, ...publicBusiness } = business
     void whatsAppIntegration
     const canOfferWhatsApp = false
+    const bookingLinkConfig = extractBookingLinkConfig(business.page, business)
+    const sortedBarbers = sortBarbersByOrder(business.barbers, bookingLinkConfig.barberOrder)
+    const enrichedServices = business.services.map((s) => ({
+      ...s,
+      imageUrl: bookingLinkConfig.serviceImages[s.id] || null,
+    }))
+
     return NextResponse.json(
       {
         ...publicBusiness,
+        barbers: sortedBarbers,
+        services: enrichedServices,
+        bookingLinkConfig,
         canOfferWhatsApp,
         effectiveSubscription: {
           tier: effectiveSub.tier,

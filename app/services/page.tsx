@@ -23,6 +23,7 @@ interface Service {
   price: string | number
   duration: number
   category?: string | null
+  imageUrl?: string | null
   isActive: boolean
 }
 
@@ -68,6 +69,7 @@ export default function ServicesPage() {
     price: '',
     duration: '30',
     category: '',
+    imageUrl: '',
     isActive: true
   })
   const [isSubmittingNew, setIsSubmittingNew] = useState(false)
@@ -80,6 +82,7 @@ export default function ServicesPage() {
     price: string
     duration: string
     category: string
+    imageUrl: string
     isActive: boolean
   } | null>(null)
   const [isSubmittingEdit, setIsSubmittingEdit] = useState(false)
@@ -196,6 +199,7 @@ export default function ServicesPage() {
           category: formData.category.trim() || null,
           price: priceNum,
           duration: durationNum,
+          imageUrl: formData.imageUrl.trim() || null,
           isActive: formData.isActive
         })
       })
@@ -212,6 +216,7 @@ export default function ServicesPage() {
         price: '',
         duration: '30',
         category: '',
+        imageUrl: '',
         isActive: true
       })
       setShowForm(false)
@@ -258,6 +263,7 @@ export default function ServicesPage() {
           category: editingService.category.trim() || null,
           price: priceNum,
           duration: durationNum,
+          imageUrl: editingService.imageUrl.trim() || null,
           isActive: editingService.isActive
         })
       })
@@ -522,6 +528,7 @@ export default function ServicesPage() {
                             price: service.price.toString(),
                             duration: service.duration.toString(),
                             category: service.category || '',
+                            imageUrl: service.imageUrl || '',
                             isActive: service.isActive
                           })}
                           className="p-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white transition-all cursor-pointer"
@@ -719,6 +726,29 @@ export default function ServicesPage() {
                       </button>
                     ))}
                   </div>
+                </div>
+              </div>
+
+              {/* Imagen de referencia opcional */}
+              <div>
+                <label className="block text-[10px] font-black text-zinc-500 dark:text-zinc-400 uppercase tracking-widest mb-1.5">
+                  Imagen de referencia (Opcional)
+                </label>
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="url"
+                    value={formData.imageUrl}
+                    onChange={e => setFormData({ ...formData, imageUrl: e.target.value })}
+                    placeholder="https://... (se muestra al seleccionar el servicio)"
+                    className="flex-1 px-3 py-2.5 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-xl text-xs font-medium text-zinc-950 dark:text-white outline-none focus:border-black dark:focus:border-amber-400 transition-all"
+                  />
+                  {formData.imageUrl.trim() && (
+                    <img
+                      src={formData.imageUrl.trim()}
+                      alt="Vista previa"
+                      className="w-10 h-10 rounded-lg object-cover border border-zinc-200 dark:border-zinc-700 shrink-0"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -932,6 +962,29 @@ export default function ServicesPage() {
                       </button>
                     ))}
                   </div>
+                </div>
+              </div>
+
+              {/* Imagen de referencia opcional */}
+              <div>
+                <label className="block text-[10px] font-black text-zinc-500 dark:text-zinc-400 uppercase tracking-widest mb-1.5">
+                  Imagen de referencia (Opcional)
+                </label>
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="url"
+                    value={editingService.imageUrl}
+                    onChange={e => setEditingService({ ...editingService, imageUrl: e.target.value })}
+                    placeholder="https://... (se muestra al seleccionar el servicio)"
+                    className="flex-1 px-3 py-2.5 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-xl text-xs font-medium text-zinc-950 dark:text-white outline-none focus:border-black dark:focus:border-amber-400 transition-all"
+                  />
+                  {editingService.imageUrl.trim() && (
+                    <img
+                      src={editingService.imageUrl.trim()}
+                      alt="Vista previa"
+                      className="w-10 h-10 rounded-lg object-cover border border-zinc-200 dark:border-zinc-700 shrink-0"
+                    />
+                  )}
                 </div>
               </div>
 

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSession } from '@/lib/auth'
 import { businessWriteBlockResponse } from '@/lib/commercial-permissions'
+import { extractBookingLinkConfig, embedBookingLinkConfigInSchedule } from '@/lib/booking-link-config'
 
 export const dynamic = 'force-dynamic'
 
@@ -95,7 +96,43 @@ export async function PATCH(
       data,
     })
 
-    return NextResponse.json(service)
+    let resolvedImageUrl: string | null | undefined = undefined
+    if (body.imageUrl !== undefined) {
+      const cleanImageUrl = typeof body.imageUrl === 'string' && body.imageUrl.trim()
+        ? body.imageUrl.trim().slice(0, 1000)
+        : null
+      const existingPage = await prisma.businessPage.findUnique({
+        where: { businessId: session.businessId },
+        select: { businessHours: true }
+      })
+      const prevCfg = extractBookingLinkConfig(existingPage)
+      const nextImages = { ...prevCfg.serviceImages }
+      if (cleanImageUrl) {
+        nextImages[id] = cleanImageUrl
+      } else {
+        delete nextImages[id]
+      }
+      const nextSchedule = embedBookingLinkConfigInSchedule(existingPage?.businessHours, {
+        serviceImages: nextImages
+      })
+      await prisma.businessPage.upsert({
+        where: { businessId: session.businessId },
+        update: { businessHours: JSON.stringify(nextSchedule) },
+        create: {
+          businessId: session.businessId,
+          businessHours: JSON.stringify(nextSchedule),
+        }
+      })
+      resolvedImageUrl = cleanImageUrl
+    } else {
+      const existingPage = await prisma.businessPage.findUnique({
+        where: { businessId: session.businessId },
+        select: { businessHours: true }
+      })
+      resolvedImageUrl = extractBookingLinkConfig(existingPage).serviceImages[id] || null
+    }
+
+    return NextResponse.json({ ...service, imageUrl: resolvedImageUrl })
   } catch {
     return NextResponse.json({ error: 'Error al actualizar servicio' }, { status: 500 })
   }
