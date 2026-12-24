@@ -31,7 +31,7 @@ import {
 import BookingFlowExperience from '@/components/booking/BookingFlowExperience'
 import type { ConfiguracionBarberia, Barbero, Servicio } from '@/types/booking-link'
 import { DEFAULT_BRAND_ACCENT } from '@/lib/booking-link-config'
-import { getPublicPageUrl } from '@/lib/url'
+import { getEnvironmentPublicBookingUrl } from '@/lib/url'
 
 const ACCENT_PRESETS = [
   { name: 'Naranja BarberOS', hex: '#F97316' },
@@ -174,7 +174,7 @@ export default function LinkDeReservasPage() {
   }, [])
 
   const publicUrl = useMemo(() => {
-    return getPublicPageUrl(slug || 'mi-barberia')
+    return getEnvironmentPublicBookingUrl(slug || 'mi-barberia')
   }, [slug])
 
   const previewConfig: ConfiguracionBarberia = useMemo(
@@ -214,11 +214,6 @@ export default function LinkDeReservasPage() {
       toast.error('El nombre de la barbería es obligatorio')
       return
     }
-    if (!slug.trim()) {
-      toast.error('El slug del enlace es obligatorio')
-      return
-    }
-
     setSaving(true)
     try {
       const res = await fetch('/api/owner/webpage', {
@@ -226,7 +221,6 @@ export default function LinkDeReservasPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name.trim(),
-          slug: slug.trim(),
           logo: logo.trim() || null,
           address: address.trim() || null,
           mapsUrl: mapsUrl.trim() || null,
@@ -405,11 +399,10 @@ export default function LinkDeReservasPage() {
         <button
           type="button"
           onClick={() => setMobileTab('config')}
-          className={`flex-1 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${
-            mobileTab === 'config'
-              ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-sm'
-              : 'text-zinc-500'
-          }`}
+          className={`flex-1 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${mobileTab === 'config'
+            ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-sm'
+            : 'text-zinc-500'
+            }`}
         >
           <SlidersHorizontal className="w-3.5 h-3.5" />
           <span>Configuración</span>
@@ -417,11 +410,10 @@ export default function LinkDeReservasPage() {
         <button
           type="button"
           onClick={() => setMobileTab('preview')}
-          className={`flex-1 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${
-            mobileTab === 'preview'
-              ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-sm'
-              : 'text-zinc-500'
-          }`}
+          className={`flex-1 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${mobileTab === 'preview'
+            ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-sm'
+            : 'text-zinc-500'
+            }`}
         >
           <Smartphone className="w-3.5 h-3.5" />
           <span>Vista previa en vivo</span>
@@ -433,9 +425,8 @@ export default function LinkDeReservasPage() {
         {/* Columna Izquierda: Configuración rápida */}
         <form
           onSubmit={handleSave}
-          className={`lg:col-span-7 space-y-5 ${
-            mobileTab === 'preview' ? 'hidden lg:block' : 'block'
-          }`}
+          className={`lg:col-span-7 space-y-5 ${mobileTab === 'preview' ? 'hidden lg:block' : 'block'
+            }`}
         >
           {/* Enlace público */}
           <section className="bg-white dark:bg-[#121215] border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5 space-y-4 shadow-sm">
@@ -444,28 +435,25 @@ export default function LinkDeReservasPage() {
             </h2>
             <div>
               <label className="block text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1.5">
-                Slug personalizado
+                Enlace único asignado (solo lectura)
               </label>
-              <div className="flex items-center rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 overflow-hidden">
+              <div className="flex items-center rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900/70 overflow-hidden cursor-not-allowed">
                 <span className="px-3 py-2.5 text-xs font-semibold text-zinc-400 border-r border-zinc-200 dark:border-zinc-700 select-none">
                   /b/
                 </span>
                 <input
                   type="text"
+                  readOnly
+                  aria-readonly="true"
                   value={slug}
-                  onChange={(e) =>
-                    setSlug(
-                      e.target.value
-                        .toLowerCase()
-                        .replace(/[^a-z0-9-]/g, '-')
-                    )
-                  }
-                  placeholder="mi-barberia"
-                  className="flex-1 px-3 py-2.5 bg-transparent text-xs font-bold text-zinc-950 dark:text-white outline-none"
+                  className="flex-1 px-3 py-2.5 bg-transparent text-xs font-bold text-zinc-600 dark:text-zinc-300 outline-none cursor-not-allowed select-all"
                 />
               </div>
-              <p className="text-[11px] text-zinc-400 mt-1.5 truncate">
-                URL pública: <span className="font-semibold text-zinc-600 dark:text-zinc-300">{publicUrl}</span>
+              <p className="text-[11px] text-zinc-400 mt-1.5">
+                Enlace único asignado automáticamente por el sistema para evitar conflictos con otros negocios.
+              </p>
+              <p className="text-[11px] text-zinc-400 mt-1 truncate">
+                URL activa: <span className="font-semibold text-zinc-600 dark:text-zinc-300">{publicUrl}</span>
               </p>
             </div>
           </section>
@@ -544,11 +532,10 @@ export default function LinkDeReservasPage() {
                     key={preset.hex}
                     type="button"
                     onClick={() => setAccentColor(preset.hex)}
-                    className={`w-8 h-8 rounded-full border-2 transition-transform cursor-pointer ${
-                      accentColor.toUpperCase() === preset.hex
-                        ? 'scale-110 border-zinc-950 dark:border-white ring-2 ring-offset-2 ring-orange-500/40'
-                        : 'border-zinc-300 dark:border-zinc-700'
-                    }`}
+                    className={`w-8 h-8 rounded-full border-2 transition-transform cursor-pointer ${accentColor.toUpperCase() === preset.hex
+                      ? 'scale-110 border-zinc-950 dark:border-white ring-2 ring-offset-2 ring-orange-500/40'
+                      : 'border-zinc-300 dark:border-zinc-700'
+                      }`}
                     style={{ backgroundColor: preset.hex }}
                     title={preset.name}
                   />
@@ -675,11 +662,10 @@ export default function LinkDeReservasPage() {
               <button
                 type="button"
                 onClick={() => setSoundEnabled(!soundEnabled)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer transition-colors ${
-                  soundEnabled
-                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
-                    : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500'
-                }`}
+                className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer transition-colors ${soundEnabled
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
+                  : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500'
+                  }`}
               >
                 {soundEnabled ? 'Activado' : 'Silenciado'}
               </button>
@@ -729,9 +715,8 @@ export default function LinkDeReservasPage() {
 
         {/* Columna Derecha: Previsualizador en vivo (marco móvil) */}
         <div
-          className={`lg:col-span-5 lg:sticky lg:top-6 flex flex-col items-center ${
-            mobileTab === 'config' ? 'hidden lg:flex' : 'flex'
-          }`}
+          className={`lg:col-span-5 lg:sticky lg:top-6 flex flex-col items-center ${mobileTab === 'config' ? 'hidden lg:flex' : 'flex'
+            }`}
         >
           <div className="mb-3 flex items-center gap-2 text-xs font-bold text-zinc-500 dark:text-zinc-400">
             <Smartphone className="w-4 h-4 text-orange-500" />

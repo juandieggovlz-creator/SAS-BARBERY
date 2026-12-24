@@ -68,45 +68,12 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await request.json()
-    const { name, slug, phone, address, mapsUrl, description, email, logo, page, bookingLinkConfig } = body
-
-    let normalizedSlug: string | undefined = undefined
-    if (slug !== undefined) {
-      normalizedSlug = String(slug)
-        .toLowerCase()
-        .trim()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9-]+/g, '-')
-        .replace(/-+/g, '-')
-        .replace(/^-+|-+$/g, '')
-
-      if (!normalizedSlug || normalizedSlug.length < 3) {
-        return NextResponse.json(
-          { error: 'El slug del enlace debe tener al menos 3 caracteres alfanuméricos.' },
-          { status: 400 }
-        )
-      }
-
-      const conflicting = await prisma.business.findFirst({
-        where: {
-          slug: { equals: normalizedSlug, mode: 'insensitive' },
-          id: { not: session.businessId },
-        },
-        select: { id: true },
-      })
-      if (conflicting) {
-        return NextResponse.json(
-          { error: `El enlace "/b/${normalizedSlug}" ya está ocupado por otra barbería. Elige otro slug.` },
-          { status: 409 }
-        )
-      }
-    }
+    // El slug es asignado automáticamente por el sistema y es inmutable desde el panel del dueño
+    const { name, phone, address, mapsUrl, description, email, logo, page, bookingLinkConfig } = body
 
     // Update Business fields if provided
     const hasBusinessUpdates =
       name !== undefined ||
-      normalizedSlug !== undefined ||
       phone !== undefined ||
       address !== undefined ||
       mapsUrl !== undefined ||
@@ -119,7 +86,6 @@ export async function PATCH(request: Request) {
         where: { id: session.businessId },
         data: {
           ...(name ? { name: String(name).trim() } : {}),
-          ...(normalizedSlug ? { slug: normalizedSlug } : {}),
           ...(phone !== undefined ? { phone: phone ? String(phone).trim() : null } : {}),
           ...(address !== undefined ? { address: address ? String(address).trim() : null } : {}),
           ...(mapsUrl !== undefined ? { mapsUrl: mapsUrl ? String(mapsUrl).trim() : null } : {}),

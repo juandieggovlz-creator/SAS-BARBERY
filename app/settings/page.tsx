@@ -34,7 +34,7 @@ import {
 } from 'lucide-react'
 import AccentColorPicker from '@/components/ui/AccentColorPicker'
 import { ConfirmImageDeleteModal } from '@/components/ui/ConfirmImageDeleteModal'
-import { getPublicPageUrl } from '@/lib/url'
+import { getEnvironmentPublicBookingUrl } from '@/lib/url'
 
 interface UserProfile {
   id: string
@@ -473,7 +473,7 @@ function SettingsContent() {
   const copyPublicPageLink = () => {
     const slug = business?.slug || userProfile?.businessSlug
     if (!slug) return
-    const url = getPublicPageUrl(slug)
+    const url = getEnvironmentPublicBookingUrl(slug)
     navigator.clipboard.writeText(url)
     setCopiedLink(true)
     toast.success('Enlace de la página pública copiado al portapapeles 🚀')
@@ -806,7 +806,7 @@ function SettingsContent() {
                   Link de Reservas Público
                 </h4>
                 <p className="text-xs text-amber-900/80 dark:text-amber-300/80 mt-0.5 leading-relaxed font-mono">
-                  {business?.slug ? getPublicPageUrl(business.slug) : 'Cargando enlace...'}
+                  {business?.slug ? getEnvironmentPublicBookingUrl(business.slug) : 'Cargando enlace...'}
                 </p>
               </div>
             </div>
@@ -823,7 +823,7 @@ function SettingsContent() {
 
               {business?.slug && (
                 <a
-                  href={getPublicPageUrl(business.slug)}
+                  href={getEnvironmentPublicBookingUrl(business.slug)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="bg-white dark:bg-zinc-900 border border-amber-500/30 text-amber-800 dark:text-amber-300 px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"

@@ -52,6 +52,17 @@ export function getPublicPageUrl(slug: string): string {
 }
 
 /**
+ * URL de reservas del entorno actual (en Vercel Preview usa el dominio de Preview;
+ * en producción usa el dominio de producción).
+ */
+export function getEnvironmentPublicBookingUrl(slug: string): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}/b/${slug}`
+  }
+  return getPublicPageUrl(slug)
+}
+
+/**
  * URL permanente del portal directo de reservas (/reserve/[slug])
  */
 export function getBookingUrl(slug: string): string {

@@ -40,6 +40,8 @@ interface BusinessInfo {
 let cachedOwnerBusiness: BusinessInfo | null = null
 let cachedOwnerName: string | null = null
 
+const SHOW_INTEGRATIONS_NAV = false
+
 export default function OwnerSidebar() {
   const pathname = usePathname()
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -213,7 +215,9 @@ export default function OwnerSidebar() {
       title: 'SISTEMA',
       items: [
         { label: 'Link de Reservas', href: '/webpage', icon: Link2 },
-        { label: 'Integraciones', href: '/integrations', icon: Plug },
+        ...(SHOW_INTEGRATIONS_NAV
+          ? [{ label: 'Integraciones', href: '/integrations', icon: Plug }]
+          : []),
         { label: 'Configuración', href: '/settings', icon: Settings },
         { label: 'Membresía & Plan', href: '/subscription', icon: Crown },
         { label: 'Soporte BarberOS', href: '/support', icon: LifeBuoy },
