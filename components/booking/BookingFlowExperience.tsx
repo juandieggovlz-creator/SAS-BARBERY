@@ -1794,47 +1794,44 @@ export default function BookingFlowExperience({
               </p>
             </div>
 
-            {/* Recibo impreso */}
+            {/* Ticket final adaptado 100% al tema Claro / Oscuro */}
             <div
               className="rounded-[24px] p-5 text-left space-y-3.5 anim-receipt-print border"
-              style={
-                isLight
-                  ? {
-                      backgroundColor: '#FFFFFF',
-                      color: '#09090B',
-                      borderColor: '#E4E4E7',
-                      boxShadow: '0 16px 40px rgba(0,0,0,0.08)',
-                    }
-                  : {
-                      backgroundColor: '#F7F4ED',
-                      color: '#141417',
-                      borderColor: 'rgba(0,0,0,0.1)',
-                      boxShadow: '0 24px 60px rgba(0,0,0,0.55)',
-                    }
-              }
+              style={{
+                backgroundColor: palette.surfaceBg,
+                color: palette.textPrimary,
+                borderColor: palette.border,
+                boxShadow: isLight
+                  ? '0 16px 40px rgba(0,0,0,0.08)'
+                  : '0 24px 60px rgba(0,0,0,0.55)',
+              }}
             >
               <div
                 className="flex items-center justify-between border-b border-dashed pb-3"
-                style={{ borderColor: 'rgba(9,9,11,0.2)' }}
+                style={{ borderColor: palette.border }}
               >
                 <div>
                   <p
                     className="font-editorial-display text-xs font-black uppercase tracking-[0.12em]"
-                    style={{ color: '#09090B' }}
+                    style={{ color: palette.textPrimary }}
                   >
                     {config.nombre}
                   </p>
                   <p
                     className="font-editorial-mono text-[10px] uppercase"
-                    style={{ color: '#52525B' }}
+                    style={{ color: palette.textMuted }}
                   >
                     {isPendingTicket ? 'COMPROBANTE · POR CONFIRMAR' : 'TICKET CONFIRMADO'}
                   </p>
                 </div>
                 {createdCita?.reservationCode && (
                   <span
-                    className="font-editorial-mono text-[11px] font-medium px-2 py-0.5 rounded-md"
-                    style={{ backgroundColor: 'rgba(9,9,11,0.1)', color: '#09090B' }}
+                    className="font-editorial-mono text-[11px] font-medium px-2 py-0.5 rounded-md border"
+                    style={{
+                      backgroundColor: palette.pillBg,
+                      borderColor: palette.border,
+                      color: palette.textPrimary,
+                    }}
                   >
                     #{createdCita.reservationCode}
                   </span>
@@ -1844,7 +1841,10 @@ export default function BookingFlowExperience({
               <div className="flex items-center gap-3">
                 <div
                   className="w-12 h-16 rounded-xl overflow-hidden shrink-0 flex items-center justify-center border"
-                  style={{ backgroundColor: 'rgba(9,9,11,0.08)', borderColor: 'rgba(9,9,11,0.12)' }}
+                  style={{
+                    backgroundColor: palette.surfaceAltBg,
+                    borderColor: palette.border,
+                  }}
                 >
                   {selectedBarber?.avatarUrl ? (
                     <img
@@ -1853,25 +1853,25 @@ export default function BookingFlowExperience({
                       className="w-full h-full object-cover object-top"
                     />
                   ) : (
-                    <User className="w-5 h-5" style={{ color: '#52525B' }} />
+                    <User className="w-5 h-5" style={{ color: palette.textMuted }} />
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <p
                     className="font-editorial-mono text-2xl font-medium uppercase leading-none"
-                    style={{ color: '#09090B' }}
+                    style={{ color: accent }}
                   >
                     {formatTime12h(selectedTime)}
                   </p>
                   <p
                     className="text-xs font-bold mt-1 capitalize"
-                    style={{ color: '#3F3F46' }}
+                    style={{ color: palette.textPrimary }}
                   >
                     {selectedDayObj?.fullLabel}
                   </p>
                   <p
                     className="font-editorial-display text-xs font-extrabold uppercase break-words"
-                    style={{ color: '#09090B' }}
+                    style={{ color: palette.textMuted }}
                   >
                     {selectedBarber?.nombre}
                   </p>
@@ -1880,28 +1880,28 @@ export default function BookingFlowExperience({
 
               <div
                 className="border-t border-dashed pt-3 space-y-1.5 font-editorial-mono"
-                style={{ borderColor: 'rgba(9,9,11,0.2)' }}
+                style={{ borderColor: palette.border }}
               >
                 {selectedServices.map((s) => (
                   <div
                     key={s.id}
                     className="flex items-center justify-between text-xs"
-                    style={{ color: '#27272A' }}
+                    style={{ color: palette.textMuted }}
                   >
                     <span className="truncate pr-2">
                       {s.nombre} ({s.duracionMin}m)
                     </span>
-                    <span className="font-medium shrink-0" style={{ color: '#09090B' }}>
+                    <span className="font-medium shrink-0" style={{ color: palette.textPrimary }}>
                       {formatCOP(s.precio)}
                     </span>
                   </div>
                 ))}
                 <div
                   className="flex items-center justify-between text-sm font-medium pt-2 border-t border-dashed"
-                  style={{ borderColor: 'rgba(9,9,11,0.2)', color: '#09090B' }}
+                  style={{ borderColor: palette.border, color: palette.textPrimary }}
                 >
                   <span>TOTAL · {totalDurationMin} MIN</span>
-                  <span>{formatCOP(totalPrice)}</span>
+                  <span style={{ color: accent }}>{formatCOP(totalPrice)}</span>
                 </div>
               </div>
 
@@ -1912,18 +1912,18 @@ export default function BookingFlowExperience({
                   rel="noopener noreferrer"
                   className="flex items-center justify-between gap-2 p-3 rounded-xl border transition-colors"
                   style={{
-                    backgroundColor: 'rgba(9,9,11,0.06)',
-                    borderColor: 'rgba(9,9,11,0.12)',
-                    color: '#09090B',
+                    backgroundColor: palette.surfaceAltBg,
+                    borderColor: palette.border,
+                    color: palette.textPrimary,
                   }}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <MapPin className="w-4 h-4 shrink-0" style={{ color: '#09090B' }} />
-                    <span className="text-xs font-semibold truncate" style={{ color: '#09090B' }}>
+                    <MapPin className="w-4 h-4 shrink-0" style={{ color: accent }} />
+                    <span className="text-xs font-semibold truncate" style={{ color: palette.textPrimary }}>
                       {config.direccion || config.ciudad}
                     </span>
                   </div>
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0" style={{ color: '#52525B' }} />
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" style={{ color: palette.textMuted }} />
                 </a>
               )}
             </div>
