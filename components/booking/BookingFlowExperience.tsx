@@ -748,12 +748,12 @@ export default function BookingFlowExperience({
           className={`${overlayPos} inset-0 z-50 flex flex-col items-center justify-center px-6 text-center ${
             sweepClosing ? 'anim-curtain-exit' : 'anim-curtain-enter'
           }`}
-          style={{ backgroundColor: accent }}
+          style={{ backgroundColor: accent, color: '#09090B' }}
         >
-          <p className="font-editorial-serif text-xl sm:text-2xl text-zinc-950/75 mb-1">
+          <p className="font-editorial-serif text-xl sm:text-2xl mb-1" style={{ color: 'rgba(9,9,11,0.75)' }}>
             {config.nombre}
           </p>
-          <p className="font-editorial-display text-3xl sm:text-4xl font-black uppercase tracking-tight text-zinc-950 drop-shadow-sm break-words max-w-sm">
+          <p className="font-editorial-display text-3xl sm:text-4xl font-black uppercase tracking-tight drop-shadow-sm break-words max-w-sm" style={{ color: '#09090B' }}>
             {sweepBanner}
           </p>
         </div>
@@ -779,7 +779,7 @@ export default function BookingFlowExperience({
             {config.logoUrl ? (
               <img src={config.logoUrl} alt={config.nombre} className="w-full h-full object-cover" />
             ) : (
-              <Scissors className="w-9 h-9 text-zinc-950" />
+              <Scissors className="w-9 h-9" style={{ color: '#09090B' }} />
             )}
           </div>
           <h1
@@ -799,8 +799,8 @@ export default function BookingFlowExperience({
           </p>
           <button
             type="button"
-            className="font-editorial-display mt-10 px-8 py-3.5 rounded-full text-xs font-extrabold uppercase tracking-[0.12em] text-zinc-950 shadow-xl active:scale-95 transition-transform"
-            style={{ backgroundColor: accent }}
+            className="font-editorial-display mt-10 px-8 py-3.5 rounded-full text-xs font-extrabold uppercase tracking-[0.12em] shadow-xl active:scale-95 transition-transform"
+            style={{ backgroundColor: accent, color: '#09090B' }}
           >
             Reservar cita →
           </button>
@@ -828,7 +828,7 @@ export default function BookingFlowExperience({
             {config.logoUrl ? (
               <img src={config.logoUrl} alt={config.nombre} className="w-full h-full object-cover" />
             ) : (
-              <Scissors className="w-4 h-4 text-zinc-950" />
+              <Scissors className="w-4 h-4" style={{ color: '#09090B' }} />
             )}
           </div>
           <div className="min-w-0">
@@ -1059,8 +1059,8 @@ export default function BookingFlowExperience({
                   {/* Nombre completo y especialidad */}
                   <div className="absolute bottom-4 left-4 right-4">
                     <span
-                      className="font-editorial-mono inline-block px-2.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-widest text-zinc-950 mb-2"
-                      style={{ backgroundColor: accent }}
+                      className="font-editorial-mono inline-block px-2.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-widest mb-2"
+                      style={{ backgroundColor: accent, color: '#09090B' }}
                     >
                       {selectedBarber?.especialidad || 'Barbero Profesional'}
                     </span>
@@ -1122,8 +1122,8 @@ export default function BookingFlowExperience({
                     type="button"
                     onClick={handleStep1Continue}
                     disabled={barberConfirming}
-                    className="font-editorial-display w-full min-h-[54px] rounded-2xl text-sm font-extrabold uppercase tracking-[0.08em] text-zinc-950 shadow-xl active:scale-[0.98] transition-transform cursor-pointer"
-                    style={{ backgroundColor: accent }}
+                    className="font-editorial-display w-full min-h-[54px] rounded-2xl text-sm font-extrabold uppercase tracking-[0.08em] shadow-xl active:scale-[0.98] transition-transform cursor-pointer"
+                    style={{ backgroundColor: accent, color: '#09090B' }}
                   >
                     Agendar cita →
                   </button>
@@ -1273,7 +1273,7 @@ export default function BookingFlowExperience({
                                 : { borderColor: isLight ? '#A1A1AA' : '#52525B', backgroundColor: 'transparent' }
                             }
                           >
-                            {selected && <Check className="w-3.5 h-3.5 text-zinc-950 stroke-[3]" />}
+                            {selected && <Check className="w-3.5 h-3.5 stroke-[3]" style={{ color: '#09090B' }} />}
                           </div>
                           <div className="min-w-0">
                             <p className="font-editorial-display text-sm font-extrabold uppercase tracking-tight" style={{ color: palette.textPrimary }}>
@@ -1326,8 +1326,8 @@ export default function BookingFlowExperience({
                                 />
                               )}
                               <span
-                                className="font-editorial-mono absolute bottom-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-medium uppercase tracking-wider text-zinc-950 shadow"
-                                style={{ backgroundColor: accent }}
+                                className="font-editorial-mono absolute bottom-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-medium uppercase tracking-wider shadow"
+                                style={{ backgroundColor: accent, color: '#09090B' }}
                               >
                                 Vista previa · {srv.duracionMin} min
                               </span>
@@ -1354,8 +1354,8 @@ export default function BookingFlowExperience({
                   type="button"
                   disabled={selectedServices.length === 0}
                   onClick={handleStep2Continue}
-                  className="font-editorial-display w-full min-h-[54px] rounded-2xl text-sm font-extrabold uppercase tracking-[0.06em] text-zinc-950 disabled:opacity-40 shadow-xl active:scale-[0.98] transition-all cursor-pointer"
-                  style={{ backgroundColor: accent }}
+                  className="font-editorial-display w-full min-h-[54px] rounded-2xl text-sm font-extrabold uppercase tracking-[0.06em] disabled:opacity-40 shadow-xl active:scale-[0.98] transition-all cursor-pointer"
+                  style={{ backgroundColor: accent, color: '#09090B' }}
                 >
                   {selectedServices.length > 0
                     ? `Continuar · ${serviceCountText} · ${formatCOP(totalPrice)} →`
@@ -1578,8 +1578,8 @@ export default function BookingFlowExperience({
                   type="button"
                   disabled={!selectedTime}
                   onClick={handleStep3Continue}
-                  className="font-editorial-display w-full min-h-[54px] rounded-2xl text-sm font-extrabold uppercase tracking-[0.06em] text-zinc-950 disabled:opacity-40 shadow-xl active:scale-[0.98] transition-all cursor-pointer"
-                  style={{ backgroundColor: accent }}
+                  className="font-editorial-display w-full min-h-[54px] rounded-2xl text-sm font-extrabold uppercase tracking-[0.06em] disabled:opacity-40 shadow-xl active:scale-[0.98] transition-all cursor-pointer"
+                  style={{ backgroundColor: accent, color: '#09090B' }}
                 >
                   {selectedTime
                     ? `Continuar · ${selectedDayObj?.dayShort} ${formatTime12h(selectedTime)} →`
@@ -1733,9 +1733,10 @@ export default function BookingFlowExperience({
             <button
               type="submit"
               disabled={confirmPhase !== 'idle'}
-              className="font-editorial-display relative mt-auto w-full min-h-[54px] rounded-2xl overflow-hidden text-sm font-extrabold uppercase tracking-[0.08em] text-zinc-950 shadow-xl active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2"
+              className="font-editorial-display relative mt-auto w-full min-h-[54px] rounded-2xl overflow-hidden text-sm font-extrabold uppercase tracking-[0.08em] shadow-xl active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2"
               style={{
                 backgroundColor: confirmPhase === 'confirmed' ? '#10B981' : accent,
+                color: '#09090B',
               }}
             >
               {confirmPhase === 'submitting' && (
@@ -1777,9 +1778,9 @@ export default function BookingFlowExperience({
           <div className="flex-1 flex flex-col justify-center gap-5 py-4 text-center">
             <div
               className="w-16 h-16 rounded-full mx-auto flex items-center justify-center shadow-xl"
-              style={{ backgroundColor: accent }}
+              style={{ backgroundColor: accent, color: '#09090B' }}
             >
-              <Check className="w-8 h-8 text-zinc-950 stroke-[3]" />
+              <Check className="w-8 h-8 stroke-[3]" style={{ color: '#09090B' }} />
             </div>
 
             <div>
@@ -1812,24 +1813,39 @@ export default function BookingFlowExperience({
                     }
               }
             >
-              <div className="flex items-center justify-between border-b border-dashed border-zinc-900/20 pb-3">
+              <div
+                className="flex items-center justify-between border-b border-dashed pb-3"
+                style={{ borderColor: 'rgba(9,9,11,0.2)' }}
+              >
                 <div>
-                  <p className="font-editorial-display text-xs font-black uppercase tracking-[0.12em] text-zinc-950">
+                  <p
+                    className="font-editorial-display text-xs font-black uppercase tracking-[0.12em]"
+                    style={{ color: '#09090B' }}
+                  >
                     {config.nombre}
                   </p>
-                  <p className="font-editorial-mono text-[10px] uppercase text-zinc-500">
+                  <p
+                    className="font-editorial-mono text-[10px] uppercase"
+                    style={{ color: '#52525B' }}
+                  >
                     {isPendingTicket ? 'COMPROBANTE · POR CONFIRMAR' : 'TICKET CONFIRMADO'}
                   </p>
                 </div>
                 {createdCita?.reservationCode && (
-                  <span className="font-editorial-mono text-[11px] font-medium px-2 py-0.5 rounded-md bg-zinc-900/10 text-zinc-950">
+                  <span
+                    className="font-editorial-mono text-[11px] font-medium px-2 py-0.5 rounded-md"
+                    style={{ backgroundColor: 'rgba(9,9,11,0.1)', color: '#09090B' }}
+                  >
                     #{createdCita.reservationCode}
                   </span>
                 )}
               </div>
 
               <div className="flex items-center gap-3">
-                <div className="w-12 h-16 rounded-xl overflow-hidden bg-zinc-900/10 shrink-0 flex items-center justify-center border border-black/10">
+                <div
+                  className="w-12 h-16 rounded-xl overflow-hidden shrink-0 flex items-center justify-center border"
+                  style={{ backgroundColor: 'rgba(9,9,11,0.08)', borderColor: 'rgba(9,9,11,0.12)' }}
+                >
                   {selectedBarber?.avatarUrl ? (
                     <img
                       src={selectedBarber.avatarUrl}
@@ -1837,34 +1853,53 @@ export default function BookingFlowExperience({
                       className="w-full h-full object-cover object-top"
                     />
                   ) : (
-                    <User className="w-5 h-5 text-zinc-500" />
+                    <User className="w-5 h-5" style={{ color: '#52525B' }} />
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="font-editorial-mono text-2xl font-medium uppercase leading-none text-zinc-950">
+                  <p
+                    className="font-editorial-mono text-2xl font-medium uppercase leading-none"
+                    style={{ color: '#09090B' }}
+                  >
                     {formatTime12h(selectedTime)}
                   </p>
-                  <p className="text-xs font-bold text-zinc-700 mt-1 capitalize">
+                  <p
+                    className="text-xs font-bold mt-1 capitalize"
+                    style={{ color: '#3F3F46' }}
+                  >
                     {selectedDayObj?.fullLabel}
                   </p>
-                  <p className="font-editorial-display text-xs font-extrabold uppercase text-zinc-950 break-words">
+                  <p
+                    className="font-editorial-display text-xs font-extrabold uppercase break-words"
+                    style={{ color: '#09090B' }}
+                  >
                     {selectedBarber?.nombre}
                   </p>
                 </div>
               </div>
 
-              <div className="border-t border-dashed border-zinc-900/20 pt-3 space-y-1.5 font-editorial-mono">
+              <div
+                className="border-t border-dashed pt-3 space-y-1.5 font-editorial-mono"
+                style={{ borderColor: 'rgba(9,9,11,0.2)' }}
+              >
                 {selectedServices.map((s) => (
-                  <div key={s.id} className="flex items-center justify-between text-xs text-zinc-700">
+                  <div
+                    key={s.id}
+                    className="flex items-center justify-between text-xs"
+                    style={{ color: '#27272A' }}
+                  >
                     <span className="truncate pr-2">
                       {s.nombre} ({s.duracionMin}m)
                     </span>
-                    <span className="font-medium text-zinc-950 shrink-0">
+                    <span className="font-medium shrink-0" style={{ color: '#09090B' }}>
                       {formatCOP(s.precio)}
                     </span>
                   </div>
                 ))}
-                <div className="flex items-center justify-between text-sm font-medium pt-2 border-t border-dashed border-zinc-900/20 text-zinc-950">
+                <div
+                  className="flex items-center justify-between text-sm font-medium pt-2 border-t border-dashed"
+                  style={{ borderColor: 'rgba(9,9,11,0.2)', color: '#09090B' }}
+                >
                   <span>TOTAL · {totalDurationMin} MIN</span>
                   <span>{formatCOP(totalPrice)}</span>
                 </div>
@@ -1875,15 +1910,20 @@ export default function BookingFlowExperience({
                   href={mapsDestination}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-2 p-3 rounded-xl bg-zinc-900/[0.06] hover:bg-zinc-900/[0.1] border border-zinc-900/10 transition-colors"
+                  className="flex items-center justify-between gap-2 p-3 rounded-xl border transition-colors"
+                  style={{
+                    backgroundColor: 'rgba(9,9,11,0.06)',
+                    borderColor: 'rgba(9,9,11,0.12)',
+                    color: '#09090B',
+                  }}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <MapPin className="w-4 h-4 shrink-0 text-zinc-900" />
-                    <span className="text-xs font-semibold text-zinc-900 truncate">
+                    <MapPin className="w-4 h-4 shrink-0" style={{ color: '#09090B' }} />
+                    <span className="text-xs font-semibold truncate" style={{ color: '#09090B' }}>
                       {config.direccion || config.ciudad}
                     </span>
                   </div>
-                  <ExternalLink className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" style={{ color: '#52525B' }} />
                 </a>
               )}
             </div>
@@ -1894,10 +1934,10 @@ export default function BookingFlowExperience({
                   href={ticketWhatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-editorial-display w-full min-h-[54px] rounded-2xl text-sm font-extrabold uppercase tracking-[0.08em] text-zinc-950 shadow-xl flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
-                  style={{ backgroundColor: accent }}
+                  className="font-editorial-display w-full min-h-[54px] rounded-2xl text-sm font-extrabold uppercase tracking-[0.08em] shadow-xl flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+                  style={{ backgroundColor: accent, color: '#09090B' }}
                 >
-                  <MessageCircle className="w-4 h-4" />
+                  <MessageCircle className="w-4 h-4" style={{ color: '#09090B' }} />
                   <span>Confirmar por WhatsApp</span>
                 </a>
               )}
@@ -1986,8 +2026,8 @@ export default function BookingFlowExperience({
               href={mapsDestination}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-editorial-display w-full min-h-[48px] rounded-2xl text-xs font-extrabold uppercase tracking-[0.08em] text-zinc-950 flex items-center justify-center gap-2"
-              style={{ backgroundColor: accent }}
+              className="font-editorial-display w-full min-h-[48px] rounded-2xl text-xs font-extrabold uppercase tracking-[0.08em] flex items-center justify-center gap-2"
+              style={{ backgroundColor: accent, color: '#09090B' }}
             >
               <span>Abrir en Google Maps</span>
               <ExternalLink className="w-4 h-4" />
