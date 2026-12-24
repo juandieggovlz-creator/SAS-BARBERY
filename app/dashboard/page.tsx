@@ -428,7 +428,7 @@ export default function OwnerDashboardPage() {
               </h2>
 
               <p className="text-xs sm:text-sm text-zinc-300 font-medium leading-relaxed">
-                Tienes acceso ilimitado a barberos, reservas online, reportes de comisiones y tu página web personalizada.
+                Tienes acceso ilimitado a barberos, reservas online, reportes de comisiones y tu Link de Reservas personalizado.
                 <span className="block text-zinc-400 text-xs mt-1">
                   📅 Inicio: <strong className="text-zinc-200">{trialStart.toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' })}</strong>
                   {' · '}Finaliza: <strong className={daysLeft !== null && daysLeft <= 7 ? 'text-rose-300' : 'text-amber-300'}>{trialEnd ? trialEnd.toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' }) : `${TRIAL_DURATION_DAYS} días`}</strong>

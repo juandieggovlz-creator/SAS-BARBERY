@@ -306,20 +306,18 @@ export default function OnboardingPage() {
             ].map((s) => (
               <div key={s.num} className="flex flex-col items-center">
                 <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black transition-all ${
-                    step > s.num
+                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black transition-all ${step > s.num
                       ? 'bg-emerald-600 text-white shadow-xs'
                       : step === s.num
-                      ? 'bg-white text-zinc-950 ring-4 ring-white/10 shadow-sm'
-                      : 'bg-zinc-850 text-zinc-500 border border-zinc-700'
-                  }`}
+                        ? 'bg-white text-zinc-950 ring-4 ring-white/10 shadow-sm'
+                        : 'bg-zinc-850 text-zinc-500 border border-zinc-700'
+                    }`}
                 >
                   {step > s.num ? <Check className="w-4 h-4 stroke-[3]" /> : s.num}
                 </div>
                 <span
-                  className={`text-[10px] font-bold mt-1.5 ${
-                    step === s.num ? 'text-white' : 'text-zinc-500'
-                  }`}
+                  className={`text-[10px] font-bold mt-1.5 ${step === s.num ? 'text-white' : 'text-zinc-500'
+                    }`}
                 >
                   {s.label}
                 </span>
@@ -358,7 +356,7 @@ export default function OnboardingPage() {
                     ¿Cómo se llama tu barbería?
                   </h1>
                   <p className="text-sm text-zinc-400">
-                    Este nombre será visible para tus clientes en tu página web de reservas y comprobantes.
+                    Este nombre será visible para tus clientes en tu Link de Reservas y comprobantes.
                   </p>
                 </div>
 
@@ -683,11 +681,10 @@ export default function OnboardingPage() {
                     {schedule.map((item, idx) => (
                       <div
                         key={item.dayIndex}
-                        className={`flex items-center justify-between p-2.5 rounded-xl border transition-colors ${
-                          item.isOpen
+                        className={`flex items-center justify-between p-2.5 rounded-xl border transition-colors ${item.isOpen
                             ? 'bg-zinc-800/80 border-zinc-700/80'
                             : 'bg-zinc-900 border-zinc-800 opacity-60'
-                        }`}
+                          }`}
                       >
                         <label className="flex items-center gap-2 cursor-pointer select-none">
                           <input

@@ -438,7 +438,7 @@ export default function SubscriptionPage() {
             </div>
             <p className="text-[11px] text-zinc-400">
               {isTrial
-                ? 'Prueba Premium con reservas públicas online, página web y catálogo completo.'
+                ? 'Prueba Premium con reservas públicas online, Link de Reservas y catálogo completo.'
                 : isSandbox
                 ? 'Sin cobros mensuales. Puedes solicitar un plan oficial en cualquier momento.'
                 : 'Facturación directa sin contratos forzosos.'}
@@ -559,7 +559,7 @@ export default function SubscriptionPage() {
                     <td className="py-3 px-4 text-center"><Check size={14} className="text-emerald-500 mx-auto" /></td>
                   </tr>
                   <tr>
-                    <td className="py-3 px-4 font-semibold">Página Web y Reservas Públicas 24/7</td>
+                    <td className="py-3 px-4 font-semibold">Link de Reservas y Agenda Pública 24/7</td>
                     <td className="py-3 px-4 text-center text-zinc-400"><X size={14} className="text-zinc-400 mx-auto" /> (Pausada)</td>
                     <td className="py-3 px-4 text-center"><Check size={14} className="text-emerald-500 mx-auto" /></td>
                     <td className="py-3 px-4 text-center bg-amber-500/5 border-x border-amber-500/20"><Check size={14} className="text-emerald-500 mx-auto" /></td>

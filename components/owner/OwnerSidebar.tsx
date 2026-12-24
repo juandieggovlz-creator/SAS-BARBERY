@@ -19,6 +19,7 @@ import {
   MessageSquare,
   Globe,
   Link2,
+  Plug,
   Settings,
   LogOut,
   X,
@@ -212,7 +213,7 @@ export default function OwnerSidebar() {
       title: 'SISTEMA',
       items: [
         { label: 'Link de Reservas', href: '/webpage', icon: Link2 },
-        { label: 'Integraciones', href: '/integrations', icon: Globe },
+        { label: 'Integraciones', href: '/integrations', icon: Plug },
         { label: 'Configuración', href: '/settings', icon: Settings },
         { label: 'Membresía & Plan', href: '/subscription', icon: Crown },
         { label: 'Soporte BarberOS', href: '/support', icon: LifeBuoy },

@@ -547,7 +547,7 @@ function SettingsContent() {
               href="/webpage"
               className="flex items-center gap-1.5 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer shadow-2xs"
             >
-              <Store size={14} className="text-amber-500" /> Editor Web
+              <Store size={14} className="text-amber-500" /> Link de Reservas
             </Link>
           </div>
         )}
@@ -619,11 +619,11 @@ function SettingsContent() {
                   <ImageIcon className="w-4 h-4 text-amber-500" /> Logotipo Oficial de la Barbería
                 </h3>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Este logo identifica tu marca en el panel administrativo, el Editor Web y tu página pública de reservas.
+                  Este logo identifica tu marca en el panel administrativo y en tu Link de Reservas público.
                 </p>
               </div>
               <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 w-fit">
-                Misma fuente que Editor Web
+                Sincronizado con Link de Reservas
               </span>
             </div>
 
@@ -770,15 +770,15 @@ function SettingsContent() {
                 <div className="flex items-start gap-2.5">
                   <Info className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
                   <div className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    <strong className="text-zinc-950 dark:text-zinc-100 font-bold block">Eslogan y Descripción de Portada</strong>
-                    Para evitar duplicidades, la descripción y el eslogan comercial de tu barbería se administran exclusivamente desde el Editor Web.
+                    <strong className="text-zinc-950 dark:text-zinc-100 font-bold block">Identidad y Ubicación de Reservas</strong>
+                    La identidad visual, ubicación, horario general y código QR de tu barbería se administran desde Link de Reservas.
                   </div>
                 </div>
                 <Link
                   href="/webpage"
                   className="px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 transition-all shrink-0 flex items-center gap-1.5"
                 >
-                  <Store size={13} /> Ir a Editor Web
+                  <Store size={13} /> Ir a Link de Reservas
                 </Link>
               </div>
 
@@ -803,7 +803,7 @@ function SettingsContent() {
               </div>
               <div>
                 <h4 className="text-xs font-black uppercase tracking-wider text-amber-950 dark:text-amber-200">
-                  Página Web Pública de Reservas
+                  Link de Reservas Público
                 </h4>
                 <p className="text-xs text-amber-900/80 dark:text-amber-300/80 mt-0.5 leading-relaxed font-mono">
                   {business?.slug ? getPublicPageUrl(business.slug) : 'Cargando enlace...'}
@@ -837,7 +837,7 @@ function SettingsContent() {
                 href="/webpage"
                 className="panel-btn-accent px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-xs active:scale-95"
               >
-                <Store size={13} /> Ir a Editor Web
+                <Store size={13} /> Ir a Link de Reservas
               </Link>
             </div>
           </div>
@@ -1224,7 +1224,7 @@ function SettingsContent() {
             </div>
 
             <div className="p-4 bg-zinc-50 dark:bg-zinc-950/70 border border-zinc-200 dark:border-zinc-800 rounded-2xl text-[11px] text-zinc-500 dark:text-zinc-400">
-              <strong>Nota sobre la página pública:</strong> El color de acento del panel administra exclusivamente los componentes privados del dashboard (gráficos, botones, badges y calendarios). La página pública de tu barbería conserva su propia dirección de arte seleccionada en el <Link href="/webpage" className="underline font-bold text-zinc-800 dark:text-zinc-200">Editor Web</Link>.
+              <strong>Nota sobre Link de Reservas:</strong> El color de acento del panel administra exclusivamente los componentes privados del dashboard (gráficos, botones, badges y calendarios). Tu Link de Reservas conserva su propio color de marca configurado en <Link href="/webpage" className="underline font-bold text-zinc-800 dark:text-zinc-200">Link de Reservas</Link>.
             </div>
           </div>
         </div>
@@ -1237,7 +1237,7 @@ function SettingsContent() {
         onConfirm={handleDeleteLogo}
         isDeleting={deletingLogo}
         title="¿Eliminar logotipo de la barbería?"
-        description="Esta acción eliminará el logotipo comercial actual de la barbería. Tu página pública, el Editor Web y la barra lateral volverán a mostrar el isotipo predeterminado de BarberOS. ¿Deseas continuar?"
+        description="Esta acción eliminará el logotipo comercial actual de la barbería. Tu Link de Reservas y la barra lateral volverán a mostrar el isotipo predeterminado de BarberOS. ¿Deseas continuar?"
         confirmText="Eliminar logotipo"
         cancelText="Cancelar"
       />

@@ -995,9 +995,9 @@ export default function BranchesPage() {
                     <Link
                       href="/webpage"
                       className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-bold text-zinc-700 dark:text-zinc-200 flex items-center gap-1.5 transition-all"
-                      title="Configurar página pública de la sede"
+                      title="Configurar Link de Reservas de la sede"
                     >
-                      <span>Página Web</span>
+                      <span>Link de Reservas</span>
                     </Link>
                   </div>
 
