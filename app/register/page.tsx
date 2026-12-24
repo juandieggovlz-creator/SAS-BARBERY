@@ -357,7 +357,7 @@ export default function RegisterWizardPage() {
       businessName: businessName.trim(),
       slug: slug.trim(),
       phone: phone.trim(),
-      whatsapp: whatsapp.trim() || phone.trim(),
+      whatsapp: phone.trim(),
       businessEmail: businessEmail.trim() || email.trim(),
       country,
       department,
@@ -949,10 +949,10 @@ export default function RegisterWizardPage() {
                     )}
                   </motion.div>
 
-                  {/* Teléfono */}
+                  {/* Teléfono / WhatsApp unificado */}
                   <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.3, delay: 0.3 }}>
                     <label className="block text-xs font-black uppercase tracking-wider text-text-tertiary mb-2">
-                      Teléfono de Contacto
+                      Teléfono / WhatsApp de contacto
                     </label>
                     <div className="relative">
                       <motion.div className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-text-muted" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.1 }}>
@@ -961,27 +961,11 @@ export default function RegisterWizardPage() {
                       <input
                         type="tel"
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
+                        onChange={(e) => {
+                          setPhone(e.target.value)
+                          setWhatsapp(e.target.value)
+                        }}
                         placeholder="+57 300 123 4567"
-                        className="input-base !pl-11 !pr-4"
-                      />
-                    </div>
-                  </motion.div>
-
-                  {/* WhatsApp */}
-                  <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.3, delay: 0.35 }}>
-                    <label className="block text-xs font-black uppercase tracking-wider text-text-tertiary mb-2">
-                      Teléfono de contacto (opcional)
-                    </label>
-                    <div className="relative">
-                      <motion.div className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-success" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.1 }}>
-                        <Phone className="w-4.5 h-4.5" aria-hidden="true" />
-                      </motion.div>
-                      <input
-                        type="tel"
-                        value={whatsapp}
-                        onChange={(e) => setWhatsapp(e.target.value)}
-                        placeholder="+57 324 206 3393"
                         className="input-base !pl-11 !pr-4"
                       />
                     </div>

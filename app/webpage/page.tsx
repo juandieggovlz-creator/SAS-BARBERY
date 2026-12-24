@@ -312,7 +312,7 @@ export default function LinkDeReservasPage() {
     try {
       const fd = new FormData()
       fd.append('file', file)
-      const res = await fetch('/api/owner/logo', { method: 'POST', body: fd })
+      const res = await fetch('/api/owner/business/logo', { method: 'POST', body: fd })
       const data = await res.json()
       if (!res.ok || !data.logoUrl) {
         throw new Error(data.error || 'No se pudo subir el logo')
@@ -629,7 +629,7 @@ export default function LinkDeReservasPage() {
 
             <div>
               <label className="block text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1.5">
-                Número de WhatsApp del negocio (solo enlace wa.me)
+                Teléfono / WhatsApp de contacto
               </label>
               <input
                 type="tel"

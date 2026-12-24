@@ -30,7 +30,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No se envió ningún archivo de imagen' }, { status: 400 })
     }
 
-    if (!VALID_MIME_TYPES.includes(file.type)) {
+    if (!file.type || !file.type.startsWith('image/')) {
       return NextResponse.json(
         { error: 'Formato no válido. Usa JPG, PNG o WEBP.' },
         { status: 400 }
@@ -65,27 +65,52 @@ export async function POST(request: Request) {
       }
     }
 
-    // Convertir a buffer y subir a Cloudinary con namespace del negocio
+    // Convertir a buffer y subir a Cloudinary (con fallback optimizado en WebP vía sharp si Cloudinary no está configurado en Preview)
     const arrayBuffer = await file.arrayBuffer()
     const buffer = Buffer.from(arrayBuffer)
-    const folder = CLOUDINARY_FOLDERS.BARBERS(session.businessId)
+    const hasCloudinary = Boolean(
+      process.env.CLOUDINARY_CLOUD_NAME &&
+        process.env.CLOUDINARY_API_KEY &&
+        process.env.CLOUDINARY_API_SECRET
+    )
 
-    const uploadResult = await uploadImageFromBuffer(buffer, folder, {
-      transformation: [
-        { width: 500, height: 500, crop: 'fill', gravity: 'face' },
-      ],
-    })
+    let uploadedUrl = ''
+    let uploadedPublicId: string | null = null
+
+    if (hasCloudinary) {
+      try {
+        const folder = CLOUDINARY_FOLDERS.BARBERS(session.businessId)
+        const uploadResult = await uploadImageFromBuffer(buffer, folder, {
+          transformation: [
+            { width: 600, height: 800, crop: 'fill', gravity: 'face' },
+          ],
+        })
+        uploadedUrl = uploadResult.secureUrl
+        uploadedPublicId = uploadResult.publicId
+      } catch (cloudErr) {
+        console.warn('[Barber Avatar POST] Cloudinary falló, aplicando compresión local WebP:', cloudErr)
+      }
+    }
+
+    if (!uploadedUrl) {
+      const sharp = (await import('sharp')).default
+      const compressed = await sharp(buffer)
+        .rotate()
+        .resize(600, 800, { fit: 'cover', position: 'top' })
+        .webp({ quality: 78 })
+        .toBuffer()
+      uploadedUrl = `data:image/webp;base64,${compressed.toString('base64')}`
+    }
 
     // Si hay barberId, actualizar directamente en Neon primero
     if (barberId) {
       await prisma.barber.update({
         where: { id: barberId },
-        data: { avatar: uploadResult.secureUrl },
+        data: { avatar: uploadedUrl },
       })
 
       // Únicamente si la base de datos se actualizó, limpiar avatar anterior de forma segura
-      if (barberToUpdate?.avatar && barberToUpdate.avatar !== uploadResult.secureUrl) {
-        // Verificar que otro barbero no esté usando la misma URL
+      if (barberToUpdate?.avatar && barberToUpdate.avatar !== uploadedUrl && !barberToUpdate.avatar.startsWith('data:')) {
         const otherBarberUsingAvatar = await prisma.barber.findFirst({
           where: { avatar: barberToUpdate.avatar, id: { not: barberId } },
           select: { id: true },
@@ -102,8 +127,8 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: true,
       message: 'Foto actualizada correctamente.',
-      avatarUrl: uploadResult.secureUrl,
-      publicId: uploadResult.publicId,
+      avatarUrl: uploadedUrl,
+      publicId: uploadedPublicId,
     })
   } catch (error: unknown) {
     console.error('[Barber Avatar POST] Error:', error)

@@ -128,7 +128,11 @@ export default function BookingFlowExperience({
   const [step, setStep] = useState<FlowStep>(mode === 'public' ? 'splash' : 'barber')
   const [barberIndex, setBarberIndex] = useState(0)
   const [barberConfirming, setBarberConfirming] = useState(false)
-  const [selectedServiceId, setSelectedServiceId] = useState<string>('')
+
+  // Selección múltiple de servicios
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([])
+  const [lastSelectedServiceId, setLastSelectedServiceId] = useState<string | null>(null)
+
   const [days] = useState(() => buildNextDays(14))
   const [selectedDate, setSelectedDate] = useState<string>(() => days[0]?.dateStr || '')
   const [selectedTime, setSelectedTime] = useState<string>('')
@@ -145,6 +149,7 @@ export default function BookingFlowExperience({
 
   const [showLocationModal, setShowLocationModal] = useState(false)
   const [sweepBanner, setSweepBanner] = useState<string | null>(null)
+  const [sweepClosing, setSweepClosing] = useState(false)
 
   const touchStartX = useRef<number | null>(null)
 
@@ -155,22 +160,47 @@ export default function BookingFlowExperience({
     }
   }, [activeBarbers.length, barberIndex])
 
-  // Auto-cerrar splash en modo público tras 1.5s
+  // Auto-cerrar splash en modo público tras 1.6s
   useEffect(() => {
     if (step !== 'splash') return
     const timer = setTimeout(() => {
       setStep('barber')
-    }, 1500)
+    }, 1600)
     return () => clearTimeout(timer)
   }, [step])
 
   const selectedBarber = activeBarbers[barberIndex] || null
-  const selectedService = activeServices.find((s) => s.id === selectedServiceId) || null
+
+  const selectedServices = useMemo(
+    () => activeServices.filter((s) => selectedServiceIds.includes(s.id)),
+    [activeServices, selectedServiceIds]
+  )
+  const primaryService = selectedServices[0] || null
+  const totalPrice = useMemo(
+    () => selectedServices.reduce((sum, s) => sum + (Number(s.precio) || 0), 0),
+    [selectedServices]
+  )
+  const totalDurationMin = useMemo(
+    () => selectedServices.reduce((sum, s) => sum + (Number(s.duracionMin) || 30), 0),
+    [selectedServices]
+  )
+  const servicesSummaryLabel = useMemo(
+    () => selectedServices.map((s) => s.nombre).join(' + '),
+    [selectedServices]
+  )
+
   const selectedDayObj = days.find((d) => d.dateStr === selectedDate) || days[0]
 
-  // Cargar disponibilidad real al entrar al Paso 3 o cambiar fecha/barbero/servicio
+  // Cargar disponibilidad real con la duración total acumulada de todos los servicios seleccionados
   useEffect(() => {
-    if (step !== 'datetime' || !selectedBarber || !selectedService || !selectedDate || !config.id) {
+    if (
+      step !== 'datetime' ||
+      !selectedBarber ||
+      !primaryService ||
+      totalDurationMin <= 0 ||
+      !selectedDate ||
+      !config.id
+    ) {
       return
     }
 
@@ -181,9 +211,10 @@ export default function BookingFlowExperience({
       try {
         const params = new URLSearchParams({
           businessId: config.id,
-          serviceId: selectedService.id,
+          serviceId: primaryService.id,
           barberId: selectedBarber.id,
           date: selectedDate,
+          duration: String(totalDurationMin),
         })
         const res = await fetch(`/api/public/availability?${params.toString()}`, {
           cache: 'no-store',
@@ -220,8 +251,8 @@ export default function BookingFlowExperience({
           setSlotsAnimKey((k) => k + 1)
         } else {
           setSlots([])
-          if (data.diagnostic?.customerMessage) {
-            setSlotsError(data.diagnostic.customerMessage)
+          if (data.diagnostic?.clientMessage || data.diagnostic?.customerMessage) {
+            setSlotsError(data.diagnostic.clientMessage || data.diagnostic.customerMessage)
           }
         }
       } catch {
@@ -237,24 +268,64 @@ export default function BookingFlowExperience({
     return () => {
       cancelled = true
     }
-  }, [step, config.id, selectedBarber?.id, selectedService?.id, selectedDate])
+  }, [step, config.id, selectedBarber?.id, primaryService?.id, totalDurationMin, selectedDate])
 
+  // Barrido de pantalla completa legible (1.35s sostenido, entrada y salida suaves; respeta prefers-reduced-motion)
   const triggerSweepAndGo = (bannerText: string, nextStep: FlowStep, isConfirm = false) => {
     if (isConfirm) {
       playConfirmChime()
     } else {
       playTransition()
     }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    setSweepClosing(false)
     setSweepBanner(bannerText)
+
+    if (prefersReducedMotion) {
+      setTimeout(() => {
+        setStep(nextStep)
+        setSweepBanner(null)
+      }, 280)
+      return
+    }
+
+    const holdDurationMs = isConfirm ? 1400 : 1250
+    const exitDurationMs = 240
+
     setTimeout(() => {
       setStep(nextStep)
-      setSweepBanner(null)
-    }, isConfirm ? 750 : 580)
+      setSweepClosing(true)
+      setTimeout(() => {
+        setSweepBanner(null)
+        setSweepClosing(false)
+      }, exitDurationMs)
+    }, holdDurationMs)
   }
 
   const handleSelectBarber = (idx: number) => {
     playClick()
     setBarberIndex(idx)
+  }
+
+  const handleToggleService = (serviceId: string) => {
+    playClick()
+    setSelectedServiceIds((prev) => {
+      const exists = prev.includes(serviceId)
+      if (exists) {
+        const next = prev.filter((id) => id !== serviceId)
+        if (lastSelectedServiceId === serviceId) {
+          setLastSelectedServiceId(next[next.length - 1] || null)
+        }
+        return next
+      } else {
+        setLastSelectedServiceId(serviceId)
+        return [...prev, serviceId]
+      }
+    })
   }
 
   const handleStep1Continue = () => {
@@ -263,12 +334,13 @@ export default function BookingFlowExperience({
     setTimeout(() => {
       setBarberConfirming(false)
       triggerSweepAndGo(`¡VAMOS CON ${selectedBarber.nombre.toUpperCase()}!`, 'service')
-    }, 220)
+    }, 240)
   }
 
   const handleStep2Continue = () => {
-    if (!selectedService) return
+    if (selectedServices.length === 0) return
     playTransition()
+    setSelectedTime('')
     setStep('datetime')
   }
 
@@ -282,7 +354,16 @@ export default function BookingFlowExperience({
 
   const handleConfirmBooking = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!selectedBarber || !selectedService || !selectedDate || !selectedTime || confirmPhase !== 'idle') return
+    if (
+      !selectedBarber ||
+      !primaryService ||
+      selectedServices.length === 0 ||
+      !selectedDate ||
+      !selectedTime ||
+      confirmPhase !== 'idle'
+    ) {
+      return
+    }
 
     const cleanName = clientName.trim()
     const cleanPhone = clientPhone.replace(/\D/g, '')
@@ -304,13 +385,18 @@ export default function BookingFlowExperience({
           id: 'preview-cita',
           reservationCode: 'PREV-001',
           barbero: selectedBarber,
-          servicio: selectedService,
+          servicio: {
+            ...primaryService,
+            nombre: servicesSummaryLabel,
+            precio: totalPrice,
+            duracionMin: totalDurationMin,
+          },
           fecha: selectedDate,
           hora: selectedTime,
           horaLabel: formatTime12h(selectedTime),
           clienteNombre: cleanName,
           clienteTelefono: clientPhone.trim(),
-          precioTotal: selectedService.precio,
+          precioTotal: totalPrice,
           status: 'CONFIRMED',
         }
         setCreatedCita(previewCita)
@@ -319,7 +405,7 @@ export default function BookingFlowExperience({
         setTimeout(() => {
           setConfirmPhase('idle')
           triggerSweepAndGo('¡CITA AGENDADA!', 'ticket', true)
-        }, 450)
+        }, 500)
         return
       }
 
@@ -328,7 +414,8 @@ export default function BookingFlowExperience({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           businessId: config.id,
-          serviceId: selectedService.id,
+          serviceId: primaryService.id,
+          serviceIds: selectedServices.map((s) => s.id),
           barberId: selectedBarber.id,
           date: `${selectedDate}T${selectedTime}`,
           clientName: cleanName,
@@ -355,13 +442,18 @@ export default function BookingFlowExperience({
         id: appt.id || '',
         reservationCode: appt.reservationCode || '',
         barbero: selectedBarber,
-        servicio: selectedService,
+        servicio: {
+          ...primaryService,
+          nombre: servicesSummaryLabel,
+          precio: totalPrice,
+          duracionMin: totalDurationMin,
+        },
         fecha: selectedDate,
         hora: selectedTime,
         horaLabel: formatTime12h(selectedTime),
         clienteNombre: cleanName,
         clienteTelefono: clientPhone.trim(),
-        precioTotal: selectedService.precio,
+        precioTotal: totalPrice,
         status: realStatus,
       }
       setCreatedCita(newCita)
@@ -375,7 +467,7 @@ export default function BookingFlowExperience({
           'ticket',
           true
         )
-      }, 450)
+      }, 500)
     } catch (err: unknown) {
       setConfirmPhase('idle')
       const msg = err instanceof Error ? err.message : 'Error al confirmar la cita.'
@@ -397,17 +489,17 @@ export default function BookingFlowExperience({
   }, [config.whatsapp, config.nombre])
 
   const ticketWhatsappUrl = useMemo(() => {
-    if (!selectedBarber || !selectedService || !selectedDayObj) return ''
+    if (!selectedBarber || selectedServices.length === 0 || !selectedDayObj) return ''
     const msg = buildBookingTicketWhatsAppMessage({
       businessName: config.nombre,
       clientName: clientName.trim() || 'Cliente',
       clientPhone: clientPhone.trim() || undefined,
-      serviceName: selectedService.nombre,
-      durationMin: selectedService.duracionMin,
+      serviceName: servicesSummaryLabel,
+      durationMin: totalDurationMin,
       barberName: selectedBarber.nombre,
       dateLabel: selectedDayObj.fullLabel,
       timeLabel: formatTime12h(selectedTime),
-      priceFormatted: formatCOP(selectedService.precio),
+      priceFormatted: formatCOP(totalPrice),
       reservationCode: createdCita?.reservationCode || undefined,
       status: createdCita?.status,
     })
@@ -420,7 +512,10 @@ export default function BookingFlowExperience({
     config.whatsapp,
     clientName,
     clientPhone,
-    selectedService,
+    selectedServices.length,
+    servicesSummaryLabel,
+    totalDurationMin,
+    totalPrice,
     selectedBarber,
     selectedDayObj,
     selectedTime,
@@ -436,6 +531,11 @@ export default function BookingFlowExperience({
 
   const isPendingTicket =
     createdCita?.status === 'PENDING' || createdCita?.status === 'PENDING_PAYMENT'
+
+  const serviceCountText =
+    selectedServices.length === 1
+      ? '1 servicio'
+      : `${selectedServices.length} servicios`
 
   return (
     <div
@@ -476,6 +576,16 @@ export default function BookingFlowExperience({
             transform: scale(1);
           }
         }
+        @keyframes sweepSlideOut {
+          from {
+            opacity: 1;
+            transform: scale(1);
+          }
+          to {
+            opacity: 0;
+            transform: scale(0.98);
+          }
+        }
         .anim-barber-enter {
           animation: barberFadeScale 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
         }
@@ -483,24 +593,30 @@ export default function BookingFlowExperience({
           animation: slotPopIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
         }
         .anim-sweep-enter {
-          animation: sweepSlideIn 200ms ease-out both;
+          animation: sweepSlideIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .anim-sweep-exit {
+          animation: sweepSlideOut 240ms ease-in both;
         }
         @media (prefers-reduced-motion: reduce) {
           .anim-barber-enter,
           .anim-slot-enter,
-          .anim-sweep-enter {
+          .anim-sweep-enter,
+          .anim-sweep-exit {
             animation: none !important;
           }
         }
       `}</style>
 
-      {/* Barrido de transición en el color de marca */}
+      {/* Barrido de transición en el color de marca (1.25s - 1.4s sostenido) */}
       {sweepBanner && (
         <div
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center px-6 text-center anim-sweep-enter"
+          className={`fixed inset-0 z-50 flex flex-col items-center justify-center px-6 text-center ${
+            sweepClosing ? 'anim-sweep-exit' : 'anim-sweep-enter'
+          }`}
           style={{ backgroundColor: accent }}
         >
-          <p className="text-3xl sm:text-4xl font-black italic uppercase tracking-tight text-zinc-950 drop-shadow-sm">
+          <p className="text-3xl sm:text-4xl font-black italic uppercase tracking-tight text-zinc-950 drop-shadow-sm break-words max-w-sm">
             {sweepBanner}
           </p>
         </div>
@@ -525,11 +641,11 @@ export default function BookingFlowExperience({
               <Scissors className="w-9 h-9 text-zinc-950" />
             )}
           </div>
-          <h1 className="text-3xl font-black italic uppercase tracking-tight text-white">
+          <h1 className="text-2xl sm:text-3xl font-black italic uppercase tracking-tight text-white break-words max-w-xs">
             {config.nombre}
           </h1>
           <p
-            className="mt-2 text-xs font-black uppercase tracking-[0.25em]"
+            className="mt-2 text-xs font-black uppercase tracking-[0.2em] break-words max-w-xs"
             style={{ color: accent }}
           >
             {config.nombre.toUpperCase()} · {(config.ciudad || 'COLOMBIA').toUpperCase()}
@@ -558,7 +674,7 @@ export default function BookingFlowExperience({
             )}
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-black italic uppercase tracking-tight truncate text-white">
+            <p className="text-xs font-black italic uppercase tracking-tight leading-tight text-white break-words line-clamp-2">
               {config.nombre}
             </p>
             {config.ciudad && (
@@ -659,15 +775,27 @@ export default function BookingFlowExperience({
                     />
                   ) : (
                     <div
-                      className={`w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-zinc-800 to-zinc-950 transition-transform duration-200 ${
+                      className={`w-full h-full flex flex-col items-center justify-center px-6 pb-16 text-center bg-gradient-to-b from-zinc-800 to-zinc-950 transition-transform duration-200 ${
                         barberConfirming ? 'scale-105 brightness-110' : 'scale-100'
                       }`}
                     >
-                      <span
-                        className="text-6xl font-black italic uppercase"
-                        style={{ color: accent }}
+                      <div
+                        className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4 border border-white/10"
+                        style={{ backgroundColor: `${accent}20`, color: accent }}
                       >
-                        {selectedBarber?.nombre.slice(0, 2).toUpperCase()}
+                        <Scissors className="w-7 h-7" />
+                      </div>
+                      <span
+                        className="font-black italic uppercase tracking-tight leading-tight break-words max-w-full"
+                        style={{
+                          color: accent,
+                          fontSize:
+                            (selectedBarber?.nombre.length || 0) > 16
+                              ? 'clamp(1.35rem, 6vw, 2rem)'
+                              : 'clamp(1.75rem, 8vw, 2.75rem)',
+                        }}
+                      >
+                        {selectedBarber?.nombre}
                       </span>
                     </div>
                   )}
@@ -681,7 +809,7 @@ export default function BookingFlowExperience({
                   )}
 
                   {/* Gradiente oscuro inferior */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black via-black/35 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black via-black/35 to-transparent pointer-events-none" />
 
                   {/* Flechas laterales */}
                   {activeBarbers.length > 1 && (
@@ -694,7 +822,7 @@ export default function BookingFlowExperience({
                           )
                         }
                         aria-label="Barbero anterior"
-                        className="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 backdrop-blur border border-white/15 flex items-center justify-center text-white active:scale-95 cursor-pointer"
+                        className="absolute left-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 backdrop-blur border border-white/15 flex items-center justify-center text-white active:scale-95 cursor-pointer z-10"
                       >
                         <ChevronLeft className="w-5 h-5" />
                       </button>
@@ -704,14 +832,14 @@ export default function BookingFlowExperience({
                           handleSelectBarber((barberIndex + 1) % activeBarbers.length)
                         }
                         aria-label="Siguiente barbero"
-                        className="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 backdrop-blur border border-white/15 flex items-center justify-center text-white active:scale-95 cursor-pointer"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 backdrop-blur border border-white/15 flex items-center justify-center text-white active:scale-95 cursor-pointer z-10"
                       >
                         <ChevronRight className="w-5 h-5" />
                       </button>
                     </>
                   )}
 
-                  {/* Nombre y especialidad */}
+                  {/* Nombre completo y especialidad */}
                   <div className="absolute bottom-4 left-4 right-4">
                     <span
                       className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest text-zinc-950 mb-2"
@@ -719,7 +847,15 @@ export default function BookingFlowExperience({
                     >
                       {selectedBarber?.especialidad || 'Barbero Profesional'}
                     </span>
-                    <h3 className="text-3xl font-black italic uppercase tracking-tight leading-none text-white">
+                    <h3
+                      className="font-black italic uppercase tracking-tight leading-tight text-white break-words"
+                      style={{
+                        fontSize:
+                          (selectedBarber?.nombre.length || 0) > 16
+                            ? 'clamp(1.25rem, 5.5vw, 1.75rem)'
+                            : 'clamp(1.6rem, 7vw, 2rem)',
+                      }}
+                    >
                       {selectedBarber?.nombre}
                     </h3>
                   </div>
@@ -727,7 +863,7 @@ export default function BookingFlowExperience({
 
                 {/* Selector rápido numérico 1, 2, 3... */}
                 {activeBarbers.length > 1 && (
-                  <div className="flex items-center justify-center gap-2 py-1">
+                  <div className="flex items-center justify-center gap-2 py-1 flex-wrap">
                     {activeBarbers.map((b, idx) => {
                       const active = idx === barberIndex
                       return (
@@ -786,9 +922,9 @@ export default function BookingFlowExperience({
           </div>
         )}
 
-        {/* PASO 2: ELIGE TU SERVICIO (con acordeón animado para imagen/clip) */}
+        {/* PASO 2: ELIGE TUS SERVICIOS (selección múltiple + acordeón en último seleccionado) */}
         {step === 'service' && (
-          <div className="flex-1 flex flex-col gap-4 pb-24">
+          <div className="flex-1 flex flex-col gap-4 pb-28">
             <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
               <div className="h-full w-2/4 rounded-full transition-all" style={{ backgroundColor: accent }} />
             </div>
@@ -796,7 +932,7 @@ export default function BookingFlowExperience({
             {selectedBarber && (
               <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-zinc-900 border border-white/10">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl overflow-hidden bg-zinc-800 shrink-0">
+                  <div className="w-9 h-9 rounded-xl overflow-hidden bg-zinc-800 shrink-0 flex items-center justify-center">
                     {selectedBarber.avatarUrl ? (
                       <img
                         src={selectedBarber.avatarUrl}
@@ -804,16 +940,14 @@ export default function BookingFlowExperience({
                         className="w-full h-full object-cover object-top"
                       />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center text-xs font-black">
-                        {selectedBarber.nombre.slice(0, 2).toUpperCase()}
-                      </div>
+                      <User className="w-4 h-4 text-zinc-400" />
                     )}
                   </div>
                   <div className="min-w-0">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                       Barbero
                     </p>
-                    <p className="text-xs font-black uppercase truncate">{selectedBarber.nombre}</p>
+                    <p className="text-xs font-black uppercase break-words">{selectedBarber.nombre}</p>
                   </div>
                 </div>
                 <button
@@ -822,7 +956,7 @@ export default function BookingFlowExperience({
                     playClick()
                     setStep('barber')
                   }}
-                  className="px-3 py-1.5 rounded-xl text-[11px] font-black uppercase bg-white/10 hover:bg-white/15 cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl text-[11px] font-black uppercase bg-white/10 hover:bg-white/15 shrink-0 cursor-pointer"
                   style={{ color: accent }}
                 >
                   Cambiar
@@ -830,13 +964,23 @@ export default function BookingFlowExperience({
               </div>
             )}
 
-            <div>
-              <p className="text-[11px] font-black uppercase tracking-[0.2em]" style={{ color: accent }}>
-                PASO 2 DE 4
-              </p>
-              <h2 className="text-2xl font-black italic uppercase tracking-tight mt-0.5">
-                Elige tu servicio
-              </h2>
+            <div className="flex items-end justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-[0.2em]" style={{ color: accent }}>
+                  PASO 2 DE 4
+                </p>
+                <h2 className="text-2xl font-black italic uppercase tracking-tight mt-0.5">
+                  Elige tus servicios
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Puedes seleccionar uno o varios servicios.
+                </p>
+              </div>
+              {selectedServices.length > 0 && (
+                <span className="text-[11px] font-bold text-zinc-300 bg-white/10 px-2.5 py-1 rounded-full shrink-0">
+                  {totalDurationMin} min
+                </span>
+              )}
             </div>
 
             {activeServices.length === 0 ? (
@@ -846,16 +990,18 @@ export default function BookingFlowExperience({
             ) : (
               <div className="space-y-2.5">
                 {activeServices.map((srv) => {
-                  const selected = srv.id === selectedServiceId
+                  const selected = selectedServiceIds.includes(srv.id)
                   const hasPreview = Boolean(srv.imagenUrl)
+                  const showAccordion =
+                    hasPreview &&
+                    selected &&
+                    (lastSelectedServiceId === srv.id || selectedServiceIds.length === 1)
+
                   return (
                     <button
                       key={srv.id}
                       type="button"
-                      onClick={() => {
-                        playClick()
-                        setSelectedServiceId(srv.id)
-                      }}
+                      onClick={() => handleToggleService(srv.id)}
                       className="w-full text-left p-4 rounded-2xl border transition-all duration-200 cursor-pointer active:scale-[0.99]"
                       style={
                         selected
@@ -872,15 +1018,14 @@ export default function BookingFlowExperience({
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-start gap-3 min-w-0">
                           <div
-                            className="mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors"
-                            style={{ borderColor: selected ? accent : '#52525B' }}
+                            className="mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition-colors"
+                            style={
+                              selected
+                                ? { borderColor: accent, backgroundColor: accent }
+                                : { borderColor: '#52525B', backgroundColor: 'transparent' }
+                            }
                           >
-                            {selected && (
-                              <div
-                                className="w-2.5 h-2.5 rounded-full"
-                                style={{ backgroundColor: accent }}
-                              />
-                            )}
+                            {selected && <Check className="w-3.5 h-3.5 text-zinc-950 stroke-[3]" />}
                           </div>
                           <div className="min-w-0">
                             <p className="text-sm font-black uppercase tracking-tight text-white">
@@ -906,11 +1051,11 @@ export default function BookingFlowExperience({
                         </span>
                       </div>
 
-                      {/* Acordeón animado de vista previa sin recargar la lista */}
+                      {/* Acordeón animado para el último servicio seleccionado */}
                       {hasPreview && (
                         <div
                           className={`grid transition-all duration-300 ease-out motion-reduce:transition-none ${
-                            selected
+                            showAccordion
                               ? 'grid-rows-[1fr] opacity-100 mt-3'
                               : 'grid-rows-[0fr] opacity-0 mt-0'
                           }`}
@@ -949,19 +1094,19 @@ export default function BookingFlowExperience({
               </div>
             )}
 
-            {/* Botón inferior fijo */}
+            {/* Botón inferior fijo dinámico con conteo + total */}
             <div className="fixed bottom-0 left-0 right-0 z-20 p-4 bg-gradient-to-t from-[#09090B] via-[#09090B] to-transparent">
               <div className="max-w-md mx-auto">
                 <button
                   type="button"
-                  disabled={!selectedService}
+                  disabled={selectedServices.length === 0}
                   onClick={handleStep2Continue}
                   className="w-full min-h-[54px] rounded-2xl text-sm font-black italic uppercase tracking-wider text-zinc-950 disabled:opacity-40 shadow-xl active:scale-[0.98] transition-all cursor-pointer"
                   style={{ backgroundColor: accent }}
                 >
-                  {selectedService
-                    ? `Continuar · ${formatCOP(selectedService.precio)} →`
-                    : 'Selecciona un servicio'}
+                  {selectedServices.length > 0
+                    ? `Continuar · ${serviceCountText} · ${formatCOP(totalPrice)} →`
+                    : 'Selecciona al menos un servicio'}
                 </button>
               </div>
             </div>
@@ -978,10 +1123,10 @@ export default function BookingFlowExperience({
             <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-zinc-900 border border-white/10">
               <div className="min-w-0">
                 <p className="text-xs font-black uppercase truncate">
-                  {selectedBarber?.nombre} · {selectedService?.nombre}
+                  {selectedBarber?.nombre} · {servicesSummaryLabel}
                 </p>
                 <p className="text-[11px] text-zinc-400">
-                  {selectedService?.duracionMin} min · {formatCOP(selectedService?.precio || 0)}
+                  {serviceCountText} · {totalDurationMin} min · {formatCOP(totalPrice)}
                 </p>
               </div>
               <button
@@ -1198,40 +1343,55 @@ export default function BookingFlowExperience({
               </button>
             </div>
 
-            {/* Tarjeta resumen con pulso sutil al confirmar */}
+            {/* Tarjeta resumen con todos los servicios seleccionados */}
             <div
-              className={`p-4 rounded-3xl bg-zinc-900 border flex items-center gap-3.5 transition-all duration-300 ${
+              className={`p-4 rounded-3xl bg-zinc-900 border space-y-3 transition-all duration-300 ${
                 confirmPhase === 'confirmed'
                   ? 'border-emerald-400/60 shadow-[0_0_28px_rgba(16,185,129,0.25)] scale-[1.01]'
                   : 'border-white/10'
               }`}
             >
-              <div className="w-16 h-20 rounded-2xl overflow-hidden bg-zinc-800 shrink-0">
-                {selectedBarber?.avatarUrl ? (
-                  <img
-                    src={selectedBarber.avatarUrl}
-                    alt={selectedBarber.nombre}
-                    className="w-full h-full object-cover object-top"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-lg font-black">
-                    {selectedBarber?.nombre.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
+              <div className="flex items-center gap-3.5">
+                <div className="w-16 h-20 rounded-2xl overflow-hidden bg-zinc-800 shrink-0 flex items-center justify-center">
+                  {selectedBarber?.avatarUrl ? (
+                    <img
+                      src={selectedBarber.avatarUrl}
+                      alt={selectedBarber.nombre}
+                      className="w-full h-full object-cover object-top"
+                    />
+                  ) : (
+                    <User className="w-7 h-7 text-zinc-400" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-2xl font-black italic uppercase leading-none" style={{ color: accent }}>
+                    {formatTime12h(selectedTime)}
+                  </p>
+                  <p className="text-xs font-bold text-white mt-1 capitalize">
+                    {selectedDayObj?.fullLabel}
+                  </p>
+                  <p className="text-xs text-zinc-300 font-semibold mt-1 break-words">
+                    {selectedBarber?.nombre}
+                  </p>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Duración total: {totalDurationMin} min
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-2xl font-black italic uppercase leading-none" style={{ color: accent }}>
-                  {formatTime12h(selectedTime)}
-                </p>
-                <p className="text-xs font-bold text-white mt-1 capitalize">
-                  {selectedDayObj?.fullLabel}
-                </p>
-                <p className="text-xs text-zinc-400 mt-1 truncate">
-                  {selectedService?.nombre} · {selectedBarber?.nombre}
-                </p>
-                <p className="text-sm font-black text-white mt-1">
-                  {formatCOP(selectedService?.precio || 0)}
-                </p>
+
+              <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                {selectedServices.map((s) => (
+                  <div key={s.id} className="flex items-center justify-between text-xs">
+                    <span className="text-zinc-300 truncate pr-2">
+                      {s.nombre} ({s.duracionMin} min)
+                    </span>
+                    <span className="font-bold text-white shrink-0">{formatCOP(s.precio)}</span>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between text-sm font-black pt-1.5 border-t border-white/10">
+                  <span className="text-zinc-200">Total ({serviceCountText})</span>
+                  <span style={{ color: accent }}>{formatCOP(totalPrice)}</span>
+                </div>
               </div>
             </div>
 
@@ -1287,7 +1447,6 @@ export default function BookingFlowExperience({
                 backgroundColor: confirmPhase === 'confirmed' ? '#10B981' : accent,
               }}
             >
-              {/* Barra de relleno progresivo al enviar */}
               {confirmPhase === 'submitting' && (
                 <span
                   className="absolute inset-y-0 left-0 bg-white/25 transition-all duration-500"
@@ -1350,7 +1509,7 @@ export default function BookingFlowExperience({
 
             <div className="p-4 rounded-3xl bg-zinc-900 border border-white/10 text-left space-y-3">
               <div className="flex items-center gap-3">
-                <div className="w-12 h-14 rounded-xl overflow-hidden bg-zinc-800 shrink-0">
+                <div className="w-12 h-14 rounded-xl overflow-hidden bg-zinc-800 shrink-0 flex items-center justify-center">
                   {selectedBarber?.avatarUrl ? (
                     <img
                       src={selectedBarber.avatarUrl}
@@ -1358,9 +1517,7 @@ export default function BookingFlowExperience({
                       className="w-full h-full object-cover object-top"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-sm font-black">
-                      {selectedBarber?.nombre.slice(0, 2).toUpperCase()}
-                    </div>
+                    <User className="w-5 h-5 text-zinc-400" />
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
@@ -1370,13 +1527,27 @@ export default function BookingFlowExperience({
                   <p className="text-xs font-bold text-white mt-1 capitalize">
                     {selectedDayObj?.fullLabel}
                   </p>
-                  <p className="text-xs text-zinc-400 truncate">
-                    {selectedService?.nombre} · {selectedBarber?.nombre}
+                  <p className="text-xs text-zinc-300 font-semibold break-words">
+                    {selectedBarber?.nombre}
                   </p>
                 </div>
-                <span className="text-sm font-black text-white shrink-0">
-                  {formatCOP(selectedService?.precio || 0)}
-                </span>
+                <div className="text-right shrink-0">
+                  <span className="text-sm font-black text-white block">
+                    {formatCOP(totalPrice)}
+                  </span>
+                  <span className="text-[10px] text-zinc-400 font-semibold">
+                    {totalDurationMin} min
+                  </span>
+                </div>
+              </div>
+
+              <div className="border-t border-white/10 pt-2 space-y-1">
+                {selectedServices.map((s) => (
+                  <div key={s.id} className="flex items-center justify-between text-xs text-zinc-300">
+                    <span className="truncate pr-2">• {s.nombre}</span>
+                    <span className="font-semibold shrink-0">{formatCOP(s.precio)}</span>
+                  </div>
+                ))}
               </div>
 
               {(config.direccion || config.ciudad) && (
@@ -1443,12 +1614,12 @@ export default function BookingFlowExperience({
                 <p className="text-[10px] font-black uppercase tracking-[0.2em]" style={{ color: accent }}>
                   UBICACIÓN Y HORARIO
                 </p>
-                <h3 className="text-lg font-black italic uppercase mt-0.5">{config.nombre}</h3>
+                <h3 className="text-lg font-black italic uppercase mt-0.5 break-words">{config.nombre}</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowLocationModal(false)}
-                className="w-9 h-9 rounded-xl bg-white/5 flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
+                className="w-9 h-9 rounded-xl bg-white/5 flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>

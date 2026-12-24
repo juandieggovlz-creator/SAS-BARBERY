@@ -41,6 +41,7 @@ export default function BarbersPage() {
   const [editSpecialty, setEditSpecialty] = useState('')
   const [loading, setLoading] = useState(true)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
+  const [avatarUploadError, setAvatarUploadError] = useState<string | null>(null)
   const [showDeleteBarberAvatarConfirm, setShowDeleteBarberAvatarConfirm] = useState(false)
   const [showDeleteNewAvatarConfirm, setShowDeleteNewAvatarConfirm] = useState(false)
   const [barberOrder, setBarberOrder] = useState<string[]>([])
@@ -181,20 +182,37 @@ export default function BarbersPage() {
     setEditName(b.name || '')
     setEditAvatar(b.avatar || '')
     setEditSpecialty(b.specialty || '')
+    setAvatarUploadError(null)
+  }
+
+  const broadcastBarberSync = () => {
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      try {
+        const ch = new BroadcastChannel('barberos_catalog_sync')
+        ch.postMessage({ type: 'CATALOG_UPDATED', timestamp: Date.now() })
+        ch.close()
+      } catch {
+        // Ignorar
+      }
+    }
   }
 
   const handleUploadEditAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file || !editingBarber) return
 
-    const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/jpg']
-    if (!validTypes.includes(file.type)) {
-      toast.error('Formato no válido. Usa JPG, PNG o WEBP.')
+    setAvatarUploadError(null)
+    if (!file.type || !file.type.startsWith('image/')) {
+      const msg = 'Formato no válido. Usa JPG, PNG o WEBP.'
+      setAvatarUploadError(msg)
+      toast.error(msg)
       return
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      toast.error('La imagen no debe superar los 5MB.')
+      const msg = 'La imagen no debe superar los 5MB.'
+      setAvatarUploadError(msg)
+      toast.error(msg)
       return
     }
 
@@ -212,12 +230,17 @@ export default function BarbersPage() {
       if (res.ok && data.avatarUrl) {
         setEditAvatar(data.avatarUrl)
         fetchBarbers()
+        broadcastBarberSync()
         toast.success('Foto actualizada correctamente.')
       } else {
-        toast.error(data.error || 'No se pudo actualizar la foto. Inténtalo de nuevo.')
+        const msg = data.error || 'No se pudo actualizar la foto. Inténtalo de nuevo.'
+        setAvatarUploadError(msg)
+        toast.error(msg)
       }
     } catch {
-      toast.error('No se pudo actualizar la foto. Inténtalo de nuevo.')
+      const msg = 'Error de red al subir la foto. Inténtalo de nuevo.'
+      setAvatarUploadError(msg)
+      toast.error(msg)
     } finally {
       setUploadingAvatar(false)
       if (editAvatarInputRef.current) editAvatarInputRef.current.value = ''
@@ -252,14 +275,18 @@ export default function BarbersPage() {
     const file = e.target.files?.[0]
     if (!file) return
 
-    const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/jpg']
-    if (!validTypes.includes(file.type)) {
-      toast.error('Formato no válido. Usa JPG, PNG o WEBP.')
+    setAvatarUploadError(null)
+    if (!file.type || !file.type.startsWith('image/')) {
+      const msg = 'Formato no válido. Usa JPG, PNG o WEBP.'
+      setAvatarUploadError(msg)
+      toast.error(msg)
       return
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      toast.error('La imagen no debe superar los 5MB.')
+      const msg = 'La imagen no debe superar los 5MB.'
+      setAvatarUploadError(msg)
+      toast.error(msg)
       return
     }
 
@@ -275,12 +302,16 @@ export default function BarbersPage() {
       const data = await res.json()
       if (res.ok && data.avatarUrl) {
         setAvatar(data.avatarUrl)
-        toast.success('Foto actualizada correctamente.')
+        toast.success('Foto cargada correctamente.')
       } else {
-        toast.error(data.error || 'No se pudo actualizar la foto. Inténtalo de nuevo.')
+        const msg = data.error || 'No se pudo subir la foto. Inténtalo de nuevo.'
+        setAvatarUploadError(msg)
+        toast.error(msg)
       }
     } catch {
-      toast.error('No se pudo actualizar la foto. Inténtalo de nuevo.')
+      const msg = 'Error de red al subir la foto. Inténtalo de nuevo.'
+      setAvatarUploadError(msg)
+      toast.error(msg)
     } finally {
       setUploadingAvatar(false)
       if (newAvatarInputRef.current) newAvatarInputRef.current.value = ''
@@ -858,12 +889,18 @@ export default function BarbersPage() {
               <div>
                 <label className="block text-xs font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-2">Foto de Perfil (opcional)</label>
                 <div className="flex items-center gap-3 p-3 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl">
-                  <div className="w-12 h-12 rounded-xl bg-zinc-950 text-white relative overflow-hidden flex items-center justify-center shrink-0 border border-zinc-200 shadow-2xs">
+                  <button
+                    type="button"
+                    disabled={uploadingAvatar}
+                    onClick={() => newAvatarInputRef.current?.click()}
+                    className="w-12 h-16 rounded-xl bg-zinc-950 text-white relative overflow-hidden flex items-center justify-center shrink-0 border border-zinc-200 dark:border-zinc-700 shadow-2xs cursor-pointer hover:opacity-90 transition-opacity"
+                    title="Clic para subir o cambiar foto"
+                  >
                     {avatar ? (
-                      <img src={avatar} alt={name || 'Barbero'} className="w-full h-full object-cover" />
+                      <img src={avatar} alt={name || 'Barbero'} className="w-full h-full object-cover object-top" />
                     ) : (
                       <span className="text-xs font-black text-zinc-400">
-                        {name ? getInitials(name) : <Camera size={16} />}
+                        <Camera size={16} />
                       </span>
                     )}
                     {uploadingAvatar && (
@@ -871,10 +908,10 @@ export default function BarbersPage() {
                         <Loader2 className="w-4 h-4 text-white animate-spin" />
                       </div>
                     )}
-                  </div>
+                  </button>
 
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-bold text-zinc-800 truncate">
+                    <p className="text-xs font-bold text-zinc-800 dark:text-zinc-200 truncate">
                       {avatar ? 'Foto lista para asociar' : 'Sin foto'}
                     </p>
                     <p className="text-[10px] text-zinc-400">JPG, PNG o WEBP (máx. 5MB)</p>
@@ -884,7 +921,7 @@ export default function BarbersPage() {
                     <input
                       ref={newAvatarInputRef}
                       type="file"
-                      accept="image/png,image/jpeg,image/webp"
+                      accept="image/jpeg,image/png,image/webp"
                       onChange={handleUploadNewAvatar}
                       className="hidden"
                     />
@@ -892,7 +929,7 @@ export default function BarbersPage() {
                       type="button"
                       disabled={uploadingAvatar}
                       onClick={() => newAvatarInputRef.current?.click()}
-                      className="flex items-center gap-1.5 bg-black hover:bg-zinc-800 text-white px-3 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer shadow-xs"
+                      className="flex items-center gap-1.5 panel-btn-accent px-3 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer shadow-xs shrink-0"
                     >
                       {uploadingAvatar ? (
                         <>
@@ -900,7 +937,7 @@ export default function BarbersPage() {
                         </>
                       ) : (
                         <>
-                          <Upload size={12} /> {avatar ? 'Cambiar' : 'Subir Foto'}
+                          <Upload size={12} /> {avatar ? 'Cambiar foto' : 'Subir foto'}
                         </>
                       )}
                     </button>
@@ -908,7 +945,7 @@ export default function BarbersPage() {
                       <button
                         type="button"
                         onClick={() => setShowDeleteNewAvatarConfirm(true)}
-                        className="p-2 text-zinc-400 hover:text-rose-600 hover:bg-rose-50 border border-zinc-200 rounded-xl transition-all cursor-pointer"
+                        className="p-2 text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 border border-zinc-200 dark:border-zinc-700 rounded-xl transition-all cursor-pointer"
                         title="Quitar foto"
                       >
                         <Trash2 size={13} />
@@ -916,6 +953,9 @@ export default function BarbersPage() {
                     )}
                   </div>
                 </div>
+                {avatarUploadError && (
+                  <p className="mt-1.5 text-xs font-semibold text-rose-500">{avatarUploadError}</p>
+                )}
               </div>
               <div className="flex gap-3 pt-2">
                 <button type="button" onClick={() => setShowForm(false)} className="flex-1 py-3 rounded-xl border border-zinc-200 dark:border-zinc-700 text-sm font-bold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors">Cancelar</button>
@@ -971,12 +1011,18 @@ export default function BarbersPage() {
               <div>
                 <label className="block text-xs font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-2">Foto de Perfil</label>
                 <div className="flex items-center gap-3 p-3 bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl">
-                  <div className="w-14 h-14 rounded-xl bg-zinc-950 text-white relative overflow-hidden flex items-center justify-center shrink-0 border border-zinc-200 dark:border-zinc-700 shadow-sm">
+                  <button
+                    type="button"
+                    disabled={uploadingAvatar}
+                    onClick={() => editAvatarInputRef.current?.click()}
+                    className="w-14 h-[72px] rounded-xl bg-zinc-950 text-white relative overflow-hidden flex items-center justify-center shrink-0 border border-zinc-200 dark:border-zinc-700 shadow-sm cursor-pointer hover:opacity-90 transition-opacity"
+                    title="Clic para subir o cambiar foto"
+                  >
                     {editAvatar ? (
-                      <img src={editAvatar} alt={editName || 'Barbero'} className="w-full h-full object-cover" />
+                      <img src={editAvatar} alt={editName || 'Barbero'} className="w-full h-full object-cover object-top" />
                     ) : (
                       <span className="text-sm font-black text-zinc-400">
-                        {editName ? getInitials(editName) : <Camera size={18} />}
+                        <Camera size={18} />
                       </span>
                     )}
                     {uploadingAvatar && (
@@ -984,7 +1030,7 @@ export default function BarbersPage() {
                         <Loader2 className="w-5 h-5 text-white animate-spin" />
                       </div>
                     )}
-                  </div>
+                  </button>
 
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-bold text-zinc-800 dark:text-zinc-200 truncate">
@@ -997,7 +1043,7 @@ export default function BarbersPage() {
                     <input
                       ref={editAvatarInputRef}
                       type="file"
-                      accept="image/png,image/jpeg,image/webp"
+                      accept="image/jpeg,image/png,image/webp"
                       onChange={handleUploadEditAvatar}
                       className="hidden"
                     />
@@ -1005,7 +1051,7 @@ export default function BarbersPage() {
                       type="button"
                       disabled={uploadingAvatar}
                       onClick={() => editAvatarInputRef.current?.click()}
-                      className="flex items-center gap-1.5 bg-black hover:bg-zinc-800 text-white px-3 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer shadow-xs"
+                      className="flex items-center gap-1.5 panel-btn-accent px-3 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer shadow-xs shrink-0"
                     >
                       {uploadingAvatar ? (
                         <>
@@ -1013,7 +1059,7 @@ export default function BarbersPage() {
                         </>
                       ) : (
                         <>
-                          <Upload size={12} /> {editAvatar ? 'Cambiar Foto' : 'Subir Foto'}
+                          <Upload size={12} /> {editAvatar ? 'Cambiar foto' : 'Subir foto'}
                         </>
                       )}
                     </button>
@@ -1030,6 +1076,9 @@ export default function BarbersPage() {
                     )}
                   </div>
                 </div>
+                {avatarUploadError && (
+                  <p className="mt-1.5 text-xs font-semibold text-rose-500">{avatarUploadError}</p>
+                )}
               </div>
               <div className="flex gap-3 pt-2">
                 <button type="button" onClick={() => setEditingBarber(null)} className="flex-1 py-3 rounded-xl border border-zinc-200 dark:border-zinc-700 text-sm font-bold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors">Cancelar</button>
