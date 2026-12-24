@@ -49,27 +49,48 @@ export function buildWhatsAppLink({
 export function buildBookingTicketWhatsAppMessage(params: {
   businessName: string
   clientName: string
+  clientPhone?: string
   serviceName: string
+  durationMin?: number
   barberName: string
   dateLabel: string
   timeLabel: string
   priceFormatted: string
   reservationCode?: string
+  status?: string
 }): string {
+  const isPending =
+    params.status === 'PENDING' ||
+    params.status === 'PENDING_PAYMENT' ||
+    params.status === 'POR_CONFIRMAR'
+
+  const durationText = params.durationMin ? ` (${params.durationMin} min)` : ''
   const lines = [
-    `Hola *${params.businessName}* 👋`,
-    `Acabo de agendar mi cita desde el link de reservas:`,
+    isPending
+      ? `Hola, acabo de registrar una solicitud de cita en ${params.businessName} ⏳`
+      : `Hola, acabo de agendar una cita en ${params.businessName} ✅`,
     ``,
-    `• *Cliente:* ${params.clientName}`,
-    `• *Servicio:* ${params.serviceName}`,
-    `• *Barbero:* ${params.barberName}`,
-    `• *Fecha:* ${params.dateLabel}`,
-    `• *Hora:* ${params.timeLabel}`,
-    `• *Valor:* ${params.priceFormatted}`,
+    `• Cliente: ${params.clientName}`,
+    ...(params.clientPhone ? [`• Teléfono: ${params.clientPhone}`] : []),
+    `• Barbero: ${params.barberName}`,
+    `• Servicio: ${params.serviceName}${durationText}`,
+    `• Fecha: ${params.dateLabel}`,
+    `• Hora: ${params.timeLabel}`,
+    `• Precio: ${params.priceFormatted}`,
   ]
-  if (params.reservationCode) {
-    lines.push(`• *Código:* ${params.reservationCode}`)
+
+  if (isPending) {
+    lines.push(`• Estado: Por confirmar`)
   }
-  lines.push(``, `¡Nos vemos pronto!`)
+  if (params.reservationCode) {
+    lines.push(`• Código: ${params.reservationCode}`)
+  }
+
+  lines.push(
+    ``,
+    isPending
+      ? `Quedo atento a la confirmación. ¡Gracias!`
+      : `Confirmo que los datos son correctos. ¡Nos vemos!`
+  )
   return lines.join('\n')
 }

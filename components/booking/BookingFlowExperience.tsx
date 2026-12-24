@@ -33,6 +33,7 @@ import {
 import { DEFAULT_BRAND_ACCENT } from '@/lib/booking-link-config'
 
 type FlowStep = 'splash' | 'barber' | 'service' | 'datetime' | 'confirm' | 'ticket'
+type ConfirmPhase = 'idle' | 'submitting' | 'confirmed'
 
 interface BookingFlowExperienceProps {
   config: ConfiguracionBarberia
@@ -58,6 +59,11 @@ function formatTime12h(time24: string): string {
   const suffix = h >= 12 ? 'p. m.' : 'a. m.'
   const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h
   return `${h12}:${m} ${suffix}`
+}
+
+function isVideoMediaUrl(url: string): boolean {
+  const clean = url.split('?')[0].toLowerCase()
+  return clean.endsWith('.mp4') || clean.endsWith('.webm') || clean.endsWith('.mov')
 }
 
 function buildNextDays(count = 14) {
@@ -121,6 +127,7 @@ export default function BookingFlowExperience({
 
   const [step, setStep] = useState<FlowStep>(mode === 'public' ? 'splash' : 'barber')
   const [barberIndex, setBarberIndex] = useState(0)
+  const [barberConfirming, setBarberConfirming] = useState(false)
   const [selectedServiceId, setSelectedServiceId] = useState<string>('')
   const [days] = useState(() => buildNextDays(14))
   const [selectedDate, setSelectedDate] = useState<string>(() => days[0]?.dateStr || '')
@@ -128,10 +135,11 @@ export default function BookingFlowExperience({
   const [slots, setSlots] = useState<HorarioBloque[]>([])
   const [loadingSlots, setLoadingSlots] = useState(false)
   const [slotsError, setSlotsError] = useState<string | null>(null)
+  const [slotsAnimKey, setSlotsAnimKey] = useState(0)
 
   const [clientName, setClientName] = useState('')
   const [clientPhone, setClientPhone] = useState('')
-  const [submitting, setSubmitting] = useState(false)
+  const [confirmPhase, setConfirmPhase] = useState<ConfirmPhase>('idle')
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [createdCita, setCreatedCita] = useState<Cita | null>(null)
 
@@ -147,12 +155,12 @@ export default function BookingFlowExperience({
     }
   }, [activeBarbers.length, barberIndex])
 
-  // Auto-cerrar splash en modo público tras 1.6s
+  // Auto-cerrar splash en modo público tras 1.5s
   useEffect(() => {
     if (step !== 'splash') return
     const timer = setTimeout(() => {
       setStep('barber')
-    }, 1600)
+    }, 1500)
     return () => clearTimeout(timer)
   }, [step])
 
@@ -194,6 +202,7 @@ export default function BookingFlowExperience({
             })
           )
           setSlots(mapped)
+          setSlotsAnimKey((k) => k + 1)
           if (selectedTime && !mapped.some((m) => m.time === selectedTime && m.available)) {
             setSelectedTime('')
           }
@@ -208,6 +217,7 @@ export default function BookingFlowExperience({
             })
           )
           setSlots(mapped)
+          setSlotsAnimKey((k) => k + 1)
         } else {
           setSlots([])
           if (data.diagnostic?.customerMessage) {
@@ -239,7 +249,7 @@ export default function BookingFlowExperience({
     setTimeout(() => {
       setStep(nextStep)
       setSweepBanner(null)
-    }, isConfirm ? 750 : 600)
+    }, isConfirm ? 750 : 580)
   }
 
   const handleSelectBarber = (idx: number) => {
@@ -248,8 +258,12 @@ export default function BookingFlowExperience({
   }
 
   const handleStep1Continue = () => {
-    if (!selectedBarber) return
-    triggerSweepAndGo(`¡VAMOS CON ${selectedBarber.nombre.toUpperCase()}!`, 'service')
+    if (!selectedBarber || barberConfirming) return
+    setBarberConfirming(true)
+    setTimeout(() => {
+      setBarberConfirming(false)
+      triggerSweepAndGo(`¡VAMOS CON ${selectedBarber.nombre.toUpperCase()}!`, 'service')
+    }, 220)
   }
 
   const handleStep2Continue = () => {
@@ -262,12 +276,13 @@ export default function BookingFlowExperience({
     if (!selectedTime) return
     playTransition()
     setSubmitError(null)
+    setConfirmPhase('idle')
     setStep('confirm')
   }
 
   const handleConfirmBooking = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!selectedBarber || !selectedService || !selectedDate || !selectedTime) return
+    if (!selectedBarber || !selectedService || !selectedDate || !selectedTime || confirmPhase !== 'idle') return
 
     const cleanName = clientName.trim()
     const cleanPhone = clientPhone.replace(/\D/g, '')
@@ -280,7 +295,7 @@ export default function BookingFlowExperience({
       return
     }
 
-    setSubmitting(true)
+    setConfirmPhase('submitting')
     setSubmitError(null)
 
     try {
@@ -300,7 +315,11 @@ export default function BookingFlowExperience({
         }
         setCreatedCita(previewCita)
         onBookingCreated?.(previewCita)
-        triggerSweepAndGo('¡CITA AGENDADA!', 'ticket', true)
+        setConfirmPhase('confirmed')
+        setTimeout(() => {
+          setConfirmPhase('idle')
+          triggerSweepAndGo('¡CITA AGENDADA!', 'ticket', true)
+        }, 450)
         return
       }
 
@@ -318,6 +337,7 @@ export default function BookingFlowExperience({
       })
       const data = await res.json()
       if (!res.ok) {
+        setConfirmPhase('idle')
         if (res.status === 409) {
           setSubmitError(data.error || 'Ese horario acaba de ser reservado. Elige otro turno.')
           setSelectedTime('')
@@ -327,9 +347,13 @@ export default function BookingFlowExperience({
         throw new Error(data.error || 'No se pudo agendar la cita.')
       }
 
+      const appt = data.appointment || data
+      const realStatus: string = appt.status || 'CONFIRMED'
+      const isPending = realStatus === 'PENDING' || realStatus === 'PENDING_PAYMENT'
+
       const newCita: Cita = {
-        id: data.id,
-        reservationCode: data.bookingCode || '',
+        id: appt.id || '',
+        reservationCode: appt.reservationCode || '',
         barbero: selectedBarber,
         servicio: selectedService,
         fecha: selectedDate,
@@ -338,16 +362,24 @@ export default function BookingFlowExperience({
         clienteNombre: cleanName,
         clienteTelefono: clientPhone.trim(),
         precioTotal: selectedService.precio,
-        status: data.status || 'CONFIRMED',
+        status: realStatus,
       }
       setCreatedCita(newCita)
       onBookingCreated?.(newCita)
-      triggerSweepAndGo('¡CITA AGENDADA!', 'ticket', true)
+
+      setConfirmPhase('confirmed')
+      setTimeout(() => {
+        setConfirmPhase('idle')
+        triggerSweepAndGo(
+          isPending ? '¡SOLICITUD REGISTRADA!' : '¡CITA AGENDADA!',
+          'ticket',
+          true
+        )
+      }, 450)
     } catch (err: unknown) {
+      setConfirmPhase('idle')
       const msg = err instanceof Error ? err.message : 'Error al confirmar la cita.'
       setSubmitError(msg)
-    } finally {
-      setSubmitting(false)
     }
   }
 
@@ -369,12 +401,15 @@ export default function BookingFlowExperience({
     const msg = buildBookingTicketWhatsAppMessage({
       businessName: config.nombre,
       clientName: clientName.trim() || 'Cliente',
+      clientPhone: clientPhone.trim() || undefined,
       serviceName: selectedService.nombre,
+      durationMin: selectedService.duracionMin,
       barberName: selectedBarber.nombre,
       dateLabel: selectedDayObj.fullLabel,
       timeLabel: formatTime12h(selectedTime),
       priceFormatted: formatCOP(selectedService.precio),
       reservationCode: createdCita?.reservationCode || undefined,
+      status: createdCita?.status,
     })
     return buildWhatsAppLink({
       phone: config.whatsapp,
@@ -384,11 +419,13 @@ export default function BookingFlowExperience({
     config.nombre,
     config.whatsapp,
     clientName,
+    clientPhone,
     selectedService,
     selectedBarber,
     selectedDayObj,
     selectedTime,
     createdCita?.reservationCode,
+    createdCita?.status,
   ])
 
   const morningSlots = slots.filter((s) => s.period === 'MANANA')
@@ -397,6 +434,9 @@ export default function BookingFlowExperience({
   const stepNumber =
     step === 'barber' ? 1 : step === 'service' ? 2 : step === 'datetime' ? 3 : step === 'confirm' ? 4 : null
 
+  const isPendingTicket =
+    createdCita?.status === 'PENDING' || createdCita?.status === 'PENDING_PAYMENT'
+
   return (
     <div
       className="relative min-h-[100dvh] w-full bg-[#09090B] text-white flex flex-col overflow-x-hidden select-none"
@@ -404,10 +444,60 @@ export default function BookingFlowExperience({
         paddingBottom: 'env(safe-area-inset-bottom)',
       }}
     >
+      {/* Keyframes locales ligeros (solo transform & opacity, con soporte prefers-reduced-motion) */}
+      <style jsx>{`
+        @keyframes barberFadeScale {
+          from {
+            opacity: 0.45;
+            transform: scale(0.97);
+          }
+          to {
+            opacity: 1;
+            transform: scale(1);
+          }
+        }
+        @keyframes slotPopIn {
+          from {
+            opacity: 0;
+            transform: translateY(6px) scale(0.97);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
+        }
+        @keyframes sweepSlideIn {
+          from {
+            opacity: 0;
+            transform: scale(1.04);
+          }
+          to {
+            opacity: 1;
+            transform: scale(1);
+          }
+        }
+        .anim-barber-enter {
+          animation: barberFadeScale 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .anim-slot-enter {
+          animation: slotPopIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .anim-sweep-enter {
+          animation: sweepSlideIn 200ms ease-out both;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .anim-barber-enter,
+          .anim-slot-enter,
+          .anim-sweep-enter {
+            animation: none !important;
+          }
+        }
+      `}</style>
+
       {/* Barrido de transición en el color de marca */}
       {sweepBanner && (
         <div
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center px-6 text-center animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center px-6 text-center anim-sweep-enter"
           style={{ backgroundColor: accent }}
         >
           <p className="text-3xl sm:text-4xl font-black italic uppercase tracking-tight text-zinc-950 drop-shadow-sm">
@@ -423,7 +513,7 @@ export default function BookingFlowExperience({
             playClick()
             setStep('barber')
           }}
-          className="fixed inset-0 z-40 bg-[#09090B] flex flex-col items-center justify-center px-6 text-center cursor-pointer"
+          className="fixed inset-0 z-40 bg-[#09090B] flex flex-col items-center justify-center px-6 text-center cursor-pointer anim-barber-enter"
         >
           <div
             className="w-20 h-20 rounded-3xl flex items-center justify-center mb-5 shadow-2xl border border-white/10 overflow-hidden"
@@ -442,7 +532,7 @@ export default function BookingFlowExperience({
             className="mt-2 text-xs font-black uppercase tracking-[0.25em]"
             style={{ color: accent }}
           >
-            BARBERÍA · {(config.ciudad || 'COLOMBIA').toUpperCase()}
+            {config.nombre.toUpperCase()} · {(config.ciudad || 'COLOMBIA').toUpperCase()}
           </p>
           <button
             type="button"
@@ -537,9 +627,10 @@ export default function BookingFlowExperience({
               </div>
             ) : (
               <>
-                {/* Vista protagonista del barbero con swipe */}
+                {/* Vista protagonista del barbero con swipe + escala suave */}
                 <div
-                  className="relative flex-1 min-h-[340px] max-h-[460px] rounded-3xl overflow-hidden border border-white/10 bg-zinc-900 shadow-2xl"
+                  key={selectedBarber?.id || barberIndex}
+                  className="relative flex-1 min-h-[340px] max-h-[460px] rounded-3xl overflow-hidden border border-white/10 bg-zinc-900 shadow-2xl anim-barber-enter"
                   onTouchStart={(e) => {
                     touchStartX.current = e.touches[0].clientX
                   }}
@@ -562,10 +653,16 @@ export default function BookingFlowExperience({
                     <img
                       src={selectedBarber.avatarUrl}
                       alt={selectedBarber.nombre}
-                      className="w-full h-full object-cover object-top"
+                      className={`w-full h-full object-cover object-top transition-transform duration-200 ${
+                        barberConfirming ? 'scale-105 brightness-110' : 'scale-100'
+                      }`}
                     />
                   ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-zinc-800 to-zinc-950">
+                    <div
+                      className={`w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-zinc-800 to-zinc-950 transition-transform duration-200 ${
+                        barberConfirming ? 'scale-105 brightness-110' : 'scale-100'
+                      }`}
+                    >
                       <span
                         className="text-6xl font-black italic uppercase"
                         style={{ color: accent }}
@@ -573,6 +670,14 @@ export default function BookingFlowExperience({
                         {selectedBarber?.nombre.slice(0, 2).toUpperCase()}
                       </span>
                     </div>
+                  )}
+
+                  {/* Destello sutil al confirmar barbero */}
+                  {barberConfirming && (
+                    <div
+                      className="absolute inset-0 pointer-events-none opacity-25 transition-opacity duration-200"
+                      style={{ backgroundColor: accent }}
+                    />
                   )}
 
                   {/* Gradiente oscuro inferior */}
@@ -657,6 +762,7 @@ export default function BookingFlowExperience({
                   <button
                     type="button"
                     onClick={handleStep1Continue}
+                    disabled={barberConfirming}
                     className="w-full min-h-[54px] rounded-2xl text-sm font-black italic uppercase tracking-wider text-zinc-950 shadow-xl active:scale-[0.98] transition-transform cursor-pointer"
                     style={{ backgroundColor: accent }}
                   >
@@ -680,15 +786,13 @@ export default function BookingFlowExperience({
           </div>
         )}
 
-        {/* PASO 2: ELIGE TU SERVICIO */}
+        {/* PASO 2: ELIGE TU SERVICIO (con acordeón animado para imagen/clip) */}
         {step === 'service' && (
           <div className="flex-1 flex flex-col gap-4 pb-24">
-            {/* Barra de progreso */}
             <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
               <div className="h-full w-2/4 rounded-full transition-all" style={{ backgroundColor: accent }} />
             </div>
 
-            {/* Pill resumen del barbero */}
             {selectedBarber && (
               <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-zinc-900 border border-white/10">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -743,6 +847,7 @@ export default function BookingFlowExperience({
               <div className="space-y-2.5">
                 {activeServices.map((srv) => {
                   const selected = srv.id === selectedServiceId
+                  const hasPreview = Boolean(srv.imagenUrl)
                   return (
                     <button
                       key={srv.id}
@@ -751,7 +856,7 @@ export default function BookingFlowExperience({
                         playClick()
                         setSelectedServiceId(srv.id)
                       }}
-                      className="w-full text-left p-4 rounded-2xl border transition-all cursor-pointer active:scale-[0.99]"
+                      className="w-full text-left p-4 rounded-2xl border transition-all duration-200 cursor-pointer active:scale-[0.99]"
                       style={
                         selected
                           ? {
@@ -767,7 +872,7 @@ export default function BookingFlowExperience({
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-start gap-3 min-w-0">
                           <div
-                            className="mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0"
+                            className="mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors"
                             style={{ borderColor: selected ? accent : '#52525B' }}
                           >
                             {selected && (
@@ -801,13 +906,41 @@ export default function BookingFlowExperience({
                         </span>
                       </div>
 
-                      {selected && srv.imagenUrl && (
-                        <div className="mt-3 rounded-xl overflow-hidden border border-white/10 h-28 bg-zinc-900">
-                          <img
-                            src={srv.imagenUrl}
-                            alt={srv.nombre}
-                            className="w-full h-full object-cover"
-                          />
+                      {/* Acordeón animado de vista previa sin recargar la lista */}
+                      {hasPreview && (
+                        <div
+                          className={`grid transition-all duration-300 ease-out motion-reduce:transition-none ${
+                            selected
+                              ? 'grid-rows-[1fr] opacity-100 mt-3'
+                              : 'grid-rows-[0fr] opacity-0 mt-0'
+                          }`}
+                        >
+                          <div className="overflow-hidden">
+                            <div className="relative rounded-xl overflow-hidden border border-white/10 h-32 bg-zinc-900">
+                              {isVideoMediaUrl(srv.imagenUrl!) ? (
+                                <video
+                                  src={srv.imagenUrl!}
+                                  autoPlay
+                                  loop
+                                  muted
+                                  playsInline
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <img
+                                  src={srv.imagenUrl!}
+                                  alt={srv.nombre}
+                                  className="w-full h-full object-cover"
+                                />
+                              )}
+                              <span
+                                className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider text-zinc-950 shadow"
+                                style={{ backgroundColor: accent }}
+                              >
+                                Vista previa · {srv.duracionMin} min
+                              </span>
+                            </div>
+                          </div>
                         </div>
                       )}
                     </button>
@@ -842,7 +975,6 @@ export default function BookingFlowExperience({
               <div className="h-full w-3/4 rounded-full transition-all" style={{ backgroundColor: accent }} />
             </div>
 
-            {/* Pill resumen */}
             <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-zinc-900 border border-white/10">
               <div className="min-w-0">
                 <p className="text-xs font-black uppercase truncate">
@@ -911,7 +1043,7 @@ export default function BookingFlowExperience({
               })}
             </div>
 
-            {/* Bloques de horarios MAÑANA / TARDE */}
+            {/* Bloques de horarios MAÑANA / TARDE escalonados */}
             {loadingSlots ? (
               <div className="py-12 flex flex-col items-center justify-center gap-2 text-zinc-400">
                 <Loader2 className="w-6 h-6 animate-spin" style={{ color: accent }} />
@@ -928,14 +1060,14 @@ export default function BookingFlowExperience({
                 </p>
               </div>
             ) : (
-              <div className="space-y-4">
+              <div key={slotsAnimKey} className="space-y-4">
                 {morningSlots.length > 0 && (
                   <div>
                     <p className="text-[11px] font-black uppercase tracking-[0.2em] text-zinc-400 mb-2">
                       MAÑANA
                     </p>
                     <div className="grid grid-cols-3 gap-2">
-                      {morningSlots.map((slot) => {
+                      {morningSlots.map((slot, idx) => {
                         const isSelected = selectedTime === slot.time
                         return (
                           <button
@@ -946,13 +1078,9 @@ export default function BookingFlowExperience({
                               playClick()
                               setSelectedTime(slot.time)
                             }}
-                            className={`min-h-[46px] rounded-xl text-xs font-black border transition-all ${
-                              !slot.available
-                                ? 'bg-zinc-900/40 border-white/5 text-zinc-600 line-through cursor-not-allowed'
-                                : 'cursor-pointer active:scale-95'
-                            }`}
-                            style={
-                              isSelected && slot.available
+                            style={{
+                              animationDelay: `${Math.min(idx * 24, 240)}ms`,
+                              ...(isSelected && slot.available
                                 ? { backgroundColor: accent, color: '#09090B', borderColor: accent }
                                 : slot.available
                                 ? {
@@ -960,8 +1088,13 @@ export default function BookingFlowExperience({
                                     color: '#FFFFFF',
                                     borderColor: 'rgba(255,255,255,0.1)',
                                   }
-                                : undefined
-                            }
+                                : {}),
+                            }}
+                            className={`min-h-[46px] rounded-xl text-xs font-black border transition-all anim-slot-enter ${
+                              !slot.available
+                                ? 'bg-zinc-900/40 border-white/5 text-zinc-600 line-through cursor-not-allowed'
+                                : 'cursor-pointer active:scale-95'
+                            }`}
                           >
                             {slot.label}
                           </button>
@@ -977,7 +1110,7 @@ export default function BookingFlowExperience({
                       TARDE
                     </p>
                     <div className="grid grid-cols-3 gap-2">
-                      {afternoonSlots.map((slot) => {
+                      {afternoonSlots.map((slot, idx) => {
                         const isSelected = selectedTime === slot.time
                         return (
                           <button
@@ -988,13 +1121,9 @@ export default function BookingFlowExperience({
                               playClick()
                               setSelectedTime(slot.time)
                             }}
-                            className={`min-h-[46px] rounded-xl text-xs font-black border transition-all ${
-                              !slot.available
-                                ? 'bg-zinc-900/40 border-white/5 text-zinc-600 line-through cursor-not-allowed'
-                                : 'cursor-pointer active:scale-95'
-                            }`}
-                            style={
-                              isSelected && slot.available
+                            style={{
+                              animationDelay: `${Math.min(idx * 24, 240)}ms`,
+                              ...(isSelected && slot.available
                                 ? { backgroundColor: accent, color: '#09090B', borderColor: accent }
                                 : slot.available
                                 ? {
@@ -1002,8 +1131,13 @@ export default function BookingFlowExperience({
                                     color: '#FFFFFF',
                                     borderColor: 'rgba(255,255,255,0.1)',
                                   }
-                                : undefined
-                            }
+                                : {}),
+                            }}
+                            className={`min-h-[46px] rounded-xl text-xs font-black border transition-all anim-slot-enter ${
+                              !slot.available
+                                ? 'bg-zinc-900/40 border-white/5 text-zinc-600 line-through cursor-not-allowed'
+                                : 'cursor-pointer active:scale-95'
+                            }`}
                           >
                             {slot.label}
                           </button>
@@ -1034,7 +1168,7 @@ export default function BookingFlowExperience({
           </div>
         )}
 
-        {/* PASO 4: REVISA Y CONFIRMA */}
+        {/* PASO 4: REVISA Y CONFIRMA (con botón de relleno progresivo) */}
         {step === 'confirm' && (
           <form onSubmit={handleConfirmBooking} className="flex-1 flex flex-col gap-4 pb-6">
             <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
@@ -1052,19 +1186,26 @@ export default function BookingFlowExperience({
               </div>
               <button
                 type="button"
+                disabled={confirmPhase !== 'idle'}
                 onClick={() => {
                   playClick()
                   setStep('datetime')
                 }}
-                className="px-3 py-1.5 rounded-xl text-[11px] font-black uppercase bg-white/10 cursor-pointer"
+                className="px-3 py-1.5 rounded-xl text-[11px] font-black uppercase bg-white/10 disabled:opacity-40 cursor-pointer"
                 style={{ color: accent }}
               >
                 Cambiar
               </button>
             </div>
 
-            {/* Tarjeta resumen */}
-            <div className="p-4 rounded-3xl bg-zinc-900 border border-white/10 flex items-center gap-3.5">
+            {/* Tarjeta resumen con pulso sutil al confirmar */}
+            <div
+              className={`p-4 rounded-3xl bg-zinc-900 border flex items-center gap-3.5 transition-all duration-300 ${
+                confirmPhase === 'confirmed'
+                  ? 'border-emerald-400/60 shadow-[0_0_28px_rgba(16,185,129,0.25)] scale-[1.01]'
+                  : 'border-white/10'
+              }`}
+            >
               <div className="w-16 h-20 rounded-2xl overflow-hidden bg-zinc-800 shrink-0">
                 {selectedBarber?.avatarUrl ? (
                   <img
@@ -1103,10 +1244,11 @@ export default function BookingFlowExperience({
                 <input
                   type="text"
                   required
+                  disabled={confirmPhase !== 'idle'}
                   value={clientName}
                   onChange={(e) => setClientName(e.target.value)}
                   placeholder="Ej. Carlos Mendoza"
-                  className="w-full min-h-[48px] px-4 rounded-2xl bg-zinc-900 border border-white/15 text-sm font-semibold text-white placeholder:text-zinc-500 outline-none focus:border-white/50"
+                  className="w-full min-h-[48px] px-4 rounded-2xl bg-zinc-900 border border-white/15 text-sm font-semibold text-white placeholder:text-zinc-500 outline-none focus:border-white/50 disabled:opacity-60"
                 />
               </div>
 
@@ -1117,10 +1259,11 @@ export default function BookingFlowExperience({
                 <input
                   type="tel"
                   required
+                  disabled={confirmPhase !== 'idle'}
                   value={clientPhone}
                   onChange={(e) => setClientPhone(e.target.value)}
                   placeholder="Ej. 300 123 4567"
-                  className="w-full min-h-[48px] px-4 rounded-2xl bg-zinc-900 border border-white/15 text-sm font-semibold text-white placeholder:text-zinc-500 outline-none focus:border-white/50"
+                  className="w-full min-h-[48px] px-4 rounded-2xl bg-zinc-900 border border-white/15 text-sm font-semibold text-white placeholder:text-zinc-500 outline-none focus:border-white/50 disabled:opacity-60"
                 />
               </div>
             </div>
@@ -1135,27 +1278,53 @@ export default function BookingFlowExperience({
               </div>
             )}
 
+            {/* Botón con relleno progresivo: Confirmando... → ✓ ¡Confirmada! */}
             <button
               type="submit"
-              disabled={submitting}
-              className="mt-auto w-full min-h-[54px] rounded-2xl text-sm font-black italic uppercase tracking-wider text-zinc-950 disabled:opacity-50 shadow-xl active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2"
-              style={{ backgroundColor: accent }}
+              disabled={confirmPhase !== 'idle'}
+              className="relative mt-auto w-full min-h-[54px] rounded-2xl overflow-hidden text-sm font-black italic uppercase tracking-wider text-zinc-950 shadow-xl active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2"
+              style={{
+                backgroundColor: confirmPhase === 'confirmed' ? '#10B981' : accent,
+              }}
             >
-              {submitting ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Confirmando...</span>
-                </>
-              ) : (
-                <span>Confirmar cita →</span>
+              {/* Barra de relleno progresivo al enviar */}
+              {confirmPhase === 'submitting' && (
+                <span
+                  className="absolute inset-y-0 left-0 bg-white/25 transition-all duration-500"
+                  style={{ width: '75%' }}
+                />
               )}
+              {confirmPhase === 'confirmed' && (
+                <span
+                  className="absolute inset-y-0 left-0 bg-emerald-400/30 transition-all duration-300"
+                  style={{ width: '100%' }}
+                />
+              )}
+
+              <span className="relative z-10 flex items-center gap-2">
+                {confirmPhase === 'submitting' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Confirmando...</span>
+                  </>
+                ) : confirmPhase === 'confirmed' ? (
+                  <>
+                    <Check className="w-4 h-4 stroke-[3]" />
+                    <span>
+                      {isPendingTicket ? '¡Solicitud registrada!' : '¡Confirmada!'}
+                    </span>
+                  </>
+                ) : (
+                  <span>Confirmar cita →</span>
+                )}
+              </span>
             </button>
           </form>
         )}
 
-        {/* TICKET DE CONFIRMACIÓN */}
+        {/* TICKET FINAL DE CONFIRMACIÓN */}
         {step === 'ticket' && (
-          <div className="flex-1 flex flex-col justify-center gap-5 py-4 text-center">
+          <div className="flex-1 flex flex-col justify-center gap-5 py-4 text-center anim-barber-enter">
             <div
               className="w-16 h-16 rounded-full mx-auto flex items-center justify-center shadow-xl"
               style={{ backgroundColor: accent }}
@@ -1167,6 +1336,11 @@ export default function BookingFlowExperience({
               <h2 className="text-3xl font-black italic uppercase tracking-tight">
                 ¡LISTO, {(clientName.trim().split(' ')[0] || 'AMIGO').toUpperCase()}!
               </h2>
+              <p className="text-sm font-bold text-zinc-200 mt-1">
+                {isPendingTicket
+                  ? 'Tu solicitud quedó registrada (por confirmar)'
+                  : 'Tu cita quedó agendada'}
+              </p>
               {createdCita?.reservationCode && (
                 <p className="text-xs font-bold text-zinc-400 mt-1 uppercase tracking-widest">
                   Código: {createdCita.reservationCode}
@@ -1233,7 +1407,7 @@ export default function BookingFlowExperience({
                   style={{ backgroundColor: accent }}
                 >
                   <MessageCircle className="w-4 h-4" />
-                  <span>Avisar / Volver a WhatsApp</span>
+                  <span>Confirmar por WhatsApp</span>
                 </a>
               )}
 
