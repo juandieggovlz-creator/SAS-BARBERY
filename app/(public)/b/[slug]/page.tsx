@@ -26,6 +26,7 @@ interface PublicBusinessPayload {
     city?: string
     generalHours?: string
     soundEnabled?: boolean
+    defaultTheme?: 'dark' | 'light'
   }
   barbers?: Array<{
     id: string
@@ -103,6 +104,8 @@ export default function PublicBookingLinkPage() {
         nombre: data.name,
         logoUrl: data.logo || null,
         accentColor: accent,
+        defaultTheme:
+          data.bookingLinkConfig?.defaultTheme === 'light' ? 'light' : 'dark',
         ciudad: data.bookingLinkConfig?.city || '',
         direccion: data.address || '',
         horarioGeneral:

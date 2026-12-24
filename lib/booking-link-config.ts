@@ -10,6 +10,7 @@ export interface BookingLinkStoredConfig {
   city: string
   generalHours: string
   soundEnabled: boolean
+  defaultTheme: 'dark' | 'light'
   barberOrder: string[]
   serviceImages: Record<string, string>
 }
@@ -45,6 +46,7 @@ export function extractBookingLinkConfig(page: any, business?: any): BookingLink
         ? embedded.generalHours.trim()
         : 'Lunes a sábado, 9:00 a. m. – 7:00 p. m.',
     soundEnabled: embedded.soundEnabled !== undefined ? Boolean(embedded.soundEnabled) : true,
+    defaultTheme: embedded.defaultTheme === 'light' ? 'light' : 'dark',
     barberOrder: Array.isArray(embedded.barberOrder)
       ? embedded.barberOrder.filter((id): id is string => typeof id === 'string')
       : [],
@@ -96,6 +98,10 @@ export function embedBookingLinkConfigInSchedule(
         config.soundEnabled !== undefined
           ? Boolean(config.soundEnabled)
           : (prevBookingCfg.soundEnabled ?? true),
+      defaultTheme:
+        config.defaultTheme === 'light' || config.defaultTheme === 'dark'
+          ? config.defaultTheme
+          : (prevBookingCfg.defaultTheme === 'light' ? 'light' : 'dark'),
       barberOrder:
         config.barberOrder !== undefined
           ? config.barberOrder

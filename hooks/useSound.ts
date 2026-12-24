@@ -18,8 +18,9 @@ export function useSound(initialEnabled = true) {
         return
       }
       if (stored === 'false') {
-        setMutedState(false)
-        soundService.setMuted(false)
+        const shouldMute = !initialEnabled
+        setMutedState(shouldMute)
+        soundService.setMuted(shouldMute)
         return
       }
     } catch {
@@ -43,7 +44,12 @@ export function useSound(initialEnabled = true) {
   }, [])
 
   const toggleMute = useCallback(() => {
-    setMuted(!muted)
+    const nextMuted = !muted
+    setMuted(nextMuted)
+    // Clic de confirmación inmediato al activar el sonido para que el usuario verifique que funciona
+    if (!nextMuted) {
+      soundService.playClick()
+    }
   }, [muted, setMuted])
 
   const playClick = useCallback(() => {

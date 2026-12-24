@@ -13,6 +13,7 @@ export interface ConfiguracionBarberia {
   whatsapp: string
   logoUrl: string | null
   accentColor: string
+  defaultTheme?: 'dark' | 'light'
   soundEnabled: boolean
   timezone: string
   canUsePublicBooking?: boolean

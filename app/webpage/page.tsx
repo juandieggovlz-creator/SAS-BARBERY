@@ -27,6 +27,8 @@ import {
   Users,
   Scissors,
   X,
+  Sun,
+  Moon,
 } from 'lucide-react'
 import BookingFlowExperience from '@/components/booking/BookingFlowExperience'
 import type { ConfiguracionBarberia, Barbero, Servicio } from '@/types/booking-link'
@@ -59,6 +61,7 @@ interface OwnerWebpageResponse {
     city: string
     generalHours: string
     soundEnabled: boolean
+    defaultTheme?: 'dark' | 'light'
     barberOrder: string[]
     serviceImages: Record<string, string>
   }
@@ -91,6 +94,7 @@ export default function LinkDeReservasPage() {
   const [slug, setSlug] = useState('')
   const [logo, setLogo] = useState('')
   const [accentColor, setAccentColor] = useState(DEFAULT_BRAND_ACCENT)
+  const [defaultTheme, setDefaultTheme] = useState<'dark' | 'light'>('dark')
   const [city, setCity] = useState('')
   const [address, setAddress] = useState('')
   const [generalHours, setGeneralHours] = useState('Lunes a sábado, 9:00 a. m. – 7:00 p. m.')
@@ -119,6 +123,7 @@ export default function LinkDeReservasPage() {
       setSlug(data.slug || '')
       setLogo(data.logo || '')
       setAccentColor(data.page?.accentColor || DEFAULT_BRAND_ACCENT)
+      setDefaultTheme(data.bookingLinkConfig?.defaultTheme === 'light' ? 'light' : 'dark')
       setCity(data.bookingLinkConfig?.city || '')
       setAddress(data.address || '')
       setGeneralHours(
@@ -184,6 +189,7 @@ export default function LinkDeReservasPage() {
       nombre: name || 'Mi Barbería',
       logoUrl: logo || null,
       accentColor: accentColor || DEFAULT_BRAND_ACCENT,
+      defaultTheme,
       ciudad: city,
       direccion: address,
       horarioGeneral: generalHours,
@@ -198,6 +204,7 @@ export default function LinkDeReservasPage() {
       name,
       logo,
       accentColor,
+      defaultTheme,
       city,
       address,
       generalHours,
@@ -233,6 +240,7 @@ export default function LinkDeReservasPage() {
             city: city.trim(),
             generalHours: generalHours.trim(),
             soundEnabled,
+            defaultTheme,
           },
         }),
       })
@@ -524,7 +532,42 @@ export default function LinkDeReservasPage() {
 
             <div>
               <label className="block text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-2">
-                Color principal de marca (sobre fondo oscuro)
+                Tema predeterminado del Link de Reservas (único para tu negocio)
+              </label>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDefaultTheme('dark')}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    defaultTheme === 'dark'
+                      ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-zinc-950 dark:border-white shadow-sm'
+                      : 'bg-zinc-50 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  <span>Tema Oscuro</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDefaultTheme('light')}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    defaultTheme === 'light'
+                      ? 'bg-zinc-950 text-white border-zinc-950 dark:bg-white dark:text-zinc-950 dark:border-white shadow-sm'
+                      : 'bg-zinc-50 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5" />
+                  <span>Tema Claro</span>
+                </button>
+              </div>
+              <p className="text-[11px] text-zinc-400 mt-1.5">
+                Al pulsar <strong>Guardar Configuración</strong>, tus clientes verán este tema por defecto (y podrán cambiarlo si lo desean sin afectar a otros negocios).
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-2">
+                Color principal de marca
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 {ACCENT_PRESETS.map((preset) => (
@@ -715,17 +758,17 @@ export default function LinkDeReservasPage() {
 
         {/* Columna Derecha: Previsualizador en vivo (marco móvil) */}
         <div
-          className={`lg:col-span-5 lg:sticky lg:top-6 flex flex-col items-center ${mobileTab === 'config' ? 'hidden lg:flex' : 'flex'
+          className={`lg:col-span-5 lg:sticky lg:top-4 flex flex-col items-center ${mobileTab === 'config' ? 'hidden lg:flex' : 'flex'
             }`}
         >
-          <div className="mb-3 flex items-center gap-2 text-xs font-bold text-zinc-500 dark:text-zinc-400">
+          <div className="mb-2 flex items-center gap-2 text-xs font-bold text-zinc-500 dark:text-zinc-400">
             <Smartphone className="w-4 h-4 text-orange-500" />
             <span>Previsualizador en vivo (componente real)</span>
           </div>
 
-          <div className="w-[360px] max-w-full h-[720px] rounded-[42px] border-[8px] border-zinc-800 dark:border-zinc-700 bg-[#09090B] shadow-2xl overflow-hidden flex flex-col relative">
+          <div className="w-[360px] max-w-full h-[min(700px,calc(100vh-110px))] min-h-[580px] rounded-[42px] border-[8px] border-zinc-800 dark:border-zinc-700 bg-[#09090B] shadow-2xl overflow-hidden flex flex-col relative">
             <div className="w-24 h-5 bg-zinc-800 rounded-b-2xl mx-auto shrink-0 z-40" />
-            <div className="flex-1 overflow-y-auto overflow-x-hidden">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain relative [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-white/20 [&::-webkit-scrollbar-thumb]:rounded-full">
               <BookingFlowExperience
                 config={previewConfig}
                 barberos={barbers}
